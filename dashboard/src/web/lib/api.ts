@@ -1,4 +1,10 @@
-import type { MediaFiles, OriginateRequest, OriginateResponseBody } from "../../shared/types.ts";
+import type {
+    HangupRequest,
+    MediaFiles,
+    OriginateRequest,
+    OriginateResponseBody,
+    RespondRequest,
+} from "../../shared/types.ts";
 
 // サーバが返す ok / message 形式の本文を取り出す。解釈できなければ通信エラーとして扱う
 async function readBody(response: Response): Promise<OriginateResponseBody> {
@@ -26,19 +32,37 @@ export async function fetchMediaFiles(): Promise<MediaFiles> {
     return (await response.json()) as MediaFiles;
 }
 
-/**
- * 発信を依頼する (応答または失敗が確定するまで最大 40 秒ほど待つ)
- * 通信エラーも ok=false の結果として返す
- */
-export async function requestOriginate(request: OriginateRequest): Promise<OriginateResponseBody> {
+// JSON を POST し、結果を ok / message で返す。通信エラーも ok=false の結果として返す
+async function postJson(url: string, body: unknown): Promise<OriginateResponseBody> {
     try {
-        const response = await fetch("/api/originate", {
+        const response = await fetch(url, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(request),
+            body: JSON.stringify(body),
         });
         return await readBody(response);
     } catch {
         return { ok: false, message: "サーバへ接続できませんでした" };
     }
+}
+
+/**
+ * 発信を依頼する (応答または失敗が確定するまで最大 40 秒ほど待つ)
+ */
+export function requestOriginate(request: OriginateRequest): Promise<OriginateResponseBody> {
+    return postJson("/api/originate", request);
+}
+
+/**
+ * 着信中のチャネルへ SIP 応答コードを返す依頼 (通話の終了を確認するまで数秒待つ)
+ */
+export function requestRespond(request: RespondRequest): Promise<OriginateResponseBody> {
+    return postJson("/api/calls/respond", request);
+}
+
+/**
+ * 通話の切断を依頼する
+ */
+export function requestHangup(request: HangupRequest): Promise<OriginateResponseBody> {
+    return postJson("/api/calls/hangup", request);
 }

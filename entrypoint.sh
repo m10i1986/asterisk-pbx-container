@@ -25,7 +25,7 @@ EOF
 
 # ダッシュボード用の AMI (Asterisk Manager Interface) を localhost 限定で有効化する。
 # 認証情報は起動のたびにランダム生成し、manager.conf (600) とダッシュボードの環境変数にだけ渡す。
-# 権限は参照系 (system/call/reporting) と、ダッシュボードからの発信 (originate) のみ。command / config は与えない。
+# 権限は参照系 (system/call/reporting) と、発信 (originate)・通話の操作 (call: Redirect / Setvar。Hangup / PJSIPHangup は system) のみ。command / config は与えない。
 start_dashboard() {
     secret=$(tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 32)
     (
@@ -43,7 +43,7 @@ secret = $secret
 deny = 0.0.0.0/0.0.0.0
 permit = 127.0.0.1/255.255.255.255
 read = system,call,reporting
-write = system,reporting,originate
+write = system,call,reporting,originate
 EOF2
     )
     # ダッシュボードが異常終了しても Asterisk は止めず、5 秒後に再起動する

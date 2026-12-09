@@ -14,6 +14,7 @@ import type { MediaFiles, OriginateRequest, OriginateResponseBody } from "../sha
 
 import type { AmiClient } from "./ami-client.ts";
 import type { AmiMessage } from "./ami-parser.ts";
+import { ApiError } from "./api-error.ts";
 
 // 呼出のタイムアウト (AMI の Timeout はミリ秒。ARI のように秒ではない)
 const RING_TIMEOUT_MS = 30_000;
@@ -71,15 +72,12 @@ const REASON_TEXT: Record<string, string> = {
 };
 
 /**
- * 利用者の入力が不正、または実行できない状態のとき
+ * 発信の入力が不正、または実行できない状態のとき
  * status がそのまま HTTP ステータスになる
  */
-export class OriginateError extends Error {
-    constructor(
-        message: string,
-        readonly status: number,
-    ) {
-        super(message);
+export class OriginateError extends ApiError {
+    constructor(message: string, status: number) {
+        super(message, status);
         this.name = "OriginateError";
     }
 }

@@ -42,7 +42,13 @@ test("toContact は往復遅延をミリ秒へ変換する", () => {
 
 test("groupCalls は Linkedid ごとにチャネルをまとめ、長い通話を先頭にする", () => {
     const calls = groupCalls([
-        { Channel: "PJSIP/a-1", Linkedid: "L1", Duration: "00:00:05", CallerIDNum: "<unknown>" },
+        {
+            Channel: "PJSIP/a-1",
+            Linkedid: "L1",
+            Duration: "00:00:05",
+            CallerIDNum: "<unknown>",
+            Context: "func_incoming_hold",
+        },
         { Channel: "PJSIP/b-2", Linkedid: "L1", Duration: "00:00:04" },
         { Channel: "PJSIP/c-3", Linkedid: "L2", Duration: "00:01:00" },
     ]);
@@ -51,6 +57,7 @@ test("groupCalls は Linkedid ごとにチャネルをまとめ、長い通話�
     assert.equal(calls[1]?.channels.length, 2);
     assert.equal(calls[1]?.durationSec, 5);
     assert.equal(calls[1]?.channels[0]?.callerIdNumber, "");
+    assert.equal(calls[1]?.channels[0]?.context, "func_incoming_hold");
 });
 
 type FakeAmi = EventEmitter & { isConnected: boolean; send: (action: string) => Promise<AmiResult> };

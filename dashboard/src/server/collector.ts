@@ -93,6 +93,7 @@ export function toCallChannel(message: AmiMessage): CallChannel {
         connectedNumber: cleanText(message.ConnectedLineNum),
         connectedName: cleanText(message.ConnectedLineName),
         exten: message.Exten ?? "",
+        context: message.Context ?? "",
         application: message.Application ?? "",
         durationSec: parseDuration(message.Duration),
     };

@@ -43,6 +43,8 @@ export type CallChannel = {
     connectedNumber: string;
     connectedName: string;
     exten: string;
+    // 実行中のダイヤルプランのコンテキスト (着信中かどうかの判定に使う)
+    context: string;
     application: string;
     // 取得時点の継続秒数
     durationSec: number;
@@ -92,6 +94,21 @@ export type OriginateRequest = {
 export type OriginateResponseBody = {
     ok: boolean;
     message: string;
+};
+
+// ブラウザ → サーバ: 着信中のチャネルへ SIP 応答コードを返す依頼
+export type RespondRequest = {
+    // 通話状況に表示しているチャネル名 (サーバが現在の状態と完全一致で照合する)
+    channel: string;
+    // 100〜699 (送れるコードはサーバが決める)
+    code: number;
+    // 302 のときの転送先 SIP URI
+    target?: string;
+};
+
+// ブラウザ → サーバ: 通話の切断依頼 (通話を構成する全チャネルを切断する)
+export type HangupRequest = {
+    callId: string;
 };
 
 // 選択できるファイル (拡張子を除いた名前)

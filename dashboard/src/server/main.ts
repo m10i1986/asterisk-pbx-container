@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import { AmiClient } from "./ami-client.ts";
+import { CallController } from "./call-control.ts";
 import { Collector } from "./collector.ts";
 import { loadConfig } from "./config.ts";
 import { DashboardServer, loadStaticEntries } from "./http-server.ts";
@@ -22,9 +23,17 @@ async function main(): Promise<void> {
         mp3Dir: config.mp3Dir,
         faxDir: config.faxDir,
     });
+    const controller = new CallController(ami, () => collector.getState().calls);
     // dist/server/main.js から見た dist/web
     const webRoot = path.join(import.meta.dirname, "..", "web");
-    const server = new DashboardServer(config, collector, originator, webRoot, await loadStaticEntries(webRoot));
+    const server = new DashboardServer(
+        config,
+        collector,
+        originator,
+        controller,
+        webRoot,
+        await loadStaticEntries(webRoot),
+    );
 
     await server.listen();
     console.log(`dashboard: listening on http://${config.bind}:${config.port}/`);

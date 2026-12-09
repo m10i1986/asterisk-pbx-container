@@ -10,6 +10,7 @@ import { after, before, test } from "node:test";
 import { WebSocket } from "ws";
 
 import type { AmiClient } from "./ami-client.ts";
+import { type CallControlAmi, CallController } from "./call-control.ts";
 import { Collector } from "./collector.ts";
 import type { Config } from "./config.ts";
 import { DashboardServer, loadStaticEntries } from "./http-server.ts";
@@ -105,7 +106,43 @@ before(async () => {
         { mp3Dir, faxDir },
         () => undefined,
     );
-    server = new DashboardServer(config, collector, originator, webRoot, await loadStaticEntries(webRoot));
+    // 着信保留中のチャネルが 1 つある状態の通話一覧。Hangup 系のアクションには終了イベントを返す
+    const controlAmi = Object.assign(new EventEmitter(), {
+        isConnected: true,
+        send: async (action: string, params: Record<string, string> = {}) => {
+            sentActions.push({ action, params });
+            if (action === "PJSIPHangup" || action === "Hangup") {
+                setImmediate(() => controlAmi.emit("event", { Event: "Hangup", Channel: params.Channel }));
+            }
+            return { response: { Response: "Success" }, events: [] };
+        },
+    });
+    const controller = new CallController(
+        controlAmi as unknown as CallControlAmi,
+        () => [
+            {
+                id: "L1",
+                durationSec: 1,
+                channels: [
+                    {
+                        channel: "PJSIP/125401-00000001",
+                        state: "Ring",
+                        callerIdNumber: "",
+                        callerIdName: "",
+                        connectedNumber: "",
+                        connectedName: "",
+                        exten: "125401",
+                        context: "func_incoming_hold",
+                        application: "Wait",
+                        durationSec: 1,
+                    },
+                ],
+            },
+        ],
+        () => undefined,
+        500,
+    );
+    server = new DashboardServer(config, collector, originator, controller, webRoot, await loadStaticEntries(webRoot));
     await server.listen();
     port = (server.address() as AddressInfo).port;
     config.allowedHosts.push(`127.0.0.1:${port}`);
@@ -206,6 +243,66 @@ test("POST /api/originate: 不正な入力は 400、大きすぎる本文は 413
     );
     assert.equal((await postOriginate("{not json")).status, 400);
     assert.equal((await postOriginate(JSON.stringify({ pad: "x".repeat(10_000) }))).status, 413);
+    assert.equal(sentActions.length, 0);
+});
+
+function postJson(pathName: string, body: unknown, headers: Record<string, string> = {}): Promise<SimpleResponse> {
+    return request(
+        pathName,
+        { Origin: `http://127.0.0.1:${port}`, "Content-Type": "application/json", ...headers },
+        { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) },
+    );
+}
+
+test("POST /api/calls/respond: 着信中のチャネルへ応答コードを返す", async () => {
+    sentActions.length = 0;
+    const response = await postJson("/api/calls/respond", { channel: "PJSIP/125401-00000001", code: 486 });
+    assert.equal(response.status, 200);
+    assert.equal(JSON.parse(response.body).ok, true);
+    assert.deepEqual(sentActions, [
+        { action: "PJSIPHangup", params: { Channel: "PJSIP/125401-00000001", Cause: "486" } },
+    ]);
+});
+
+test("POST /api/calls/respond: 送れないコード・不明なチャネルは 400 / 404 で、AMI を呼ばない", async () => {
+    sentActions.length = 0;
+    assert.equal((await postJson("/api/calls/respond", { channel: "PJSIP/125401-00000001", code: 100 })).status, 400);
+    assert.equal((await postJson("/api/calls/respond", { channel: "PJSIP/none-1", code: 486 })).status, 404);
+    assert.equal((await postJson("/api/calls/respond", "{not json")).status, 400);
+    assert.equal(sentActions.length, 0);
+});
+
+test("POST /api/calls/hangup: 通話 ID で切断する", async () => {
+    sentActions.length = 0;
+    const response = await postJson("/api/calls/hangup", { callId: "L1" });
+    assert.equal(response.status, 200);
+    assert.equal(JSON.parse(response.body).ok, true);
+    assert.deepEqual(sentActions, [{ action: "Hangup", params: { Channel: "PJSIP/125401-00000001" } }]);
+    assert.equal((await postJson("/api/calls/hangup", { callId: "nope" })).status, 404);
+});
+
+test("通話操作の API も Origin・Content-Type・本文サイズを検査する (CSRF 対策)", async () => {
+    sentActions.length = 0;
+    for (const pathName of ["/api/calls/respond", "/api/calls/hangup"]) {
+        const payload = { channel: "PJSIP/125401-00000001", code: 486, callId: "L1" };
+        assert.equal((await postJson(pathName, payload, { Origin: "http://evil.example" })).status, 403);
+        assert.equal(
+            (
+                await request(
+                    pathName,
+                    { "Content-Type": "application/json" },
+                    { method: "POST", body: JSON.stringify(payload) },
+                )
+            ).status,
+            403,
+        );
+        assert.equal((await postJson(pathName, payload, { "Content-Type": "text/plain" })).status, 415);
+        assert.equal((await postJson(pathName, payload, { Host: "evil.example" })).status, 403);
+        assert.equal((await postJson(pathName, JSON.stringify({ pad: "x".repeat(10_000) }))).status, 413);
+        const get = await request(pathName);
+        assert.equal(get.status, 405);
+        assert.equal(get.headers.allow, "POST");
+    }
     assert.equal(sentActions.length, 0);
 });
 

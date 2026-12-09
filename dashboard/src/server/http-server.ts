@@ -7,9 +7,11 @@ import { WebSocket, WebSocketServer } from "ws";
 
 import type { ServerMessage } from "../shared/types.ts";
 
+import { ApiError } from "./api-error.ts";
+import type { CallController } from "./call-control.ts";
 import type { Collector } from "./collector.ts";
 import type { Config } from "./config.ts";
-import { OriginateError, type Originator } from "./originate.ts";
+import type { Originator } from "./originate.ts";
 
 const CONTENT_TYPES: Record<string, string> = {
     ".html": "text/html; charset=utf-8",
@@ -51,7 +53,7 @@ export async function loadStaticEntries(webRoot: string): Promise<Map<string, St
 /**
  * リクエスト本文を JSON として読む (サイズ上限あり)
  *
- * @throws {OriginateError} 413: 上限超過 / 400: JSON として解釈できない
+ * @throws {ApiError} 413: 上限超過 / 400: JSON として解釈できない
  */
 function readJsonBody(request: http.IncomingMessage): Promise<unknown> {
     return new Promise((resolve, reject) => {
@@ -67,7 +69,7 @@ function readJsonBody(request: http.IncomingMessage): Promise<unknown> {
                 // 接続は切らず (413 を返せるように)、残りは読み捨てる
                 isTooLarge = true;
                 chunks.length = 0;
-                reject(new OriginateError("リクエストが大きすぎます", 413));
+                reject(new ApiError("リクエストが大きすぎます", 413));
                 return;
             }
             chunks.push(chunk);
@@ -79,7 +81,7 @@ function readJsonBody(request: http.IncomingMessage): Promise<unknown> {
             try {
                 resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
             } catch {
-                reject(new OriginateError("JSON として解釈できません", 400));
+                reject(new ApiError("JSON として解釈できません", 400));
             }
         });
         request.on("error", reject);
@@ -93,7 +95,7 @@ const SECURITY_HEADERS: Record<string, string> = {
     "Referrer-Policy": "no-referrer",
 };
 
-// 発信 API のリクエスト本文の上限
+// API のリクエスト本文の上限
 const MAX_BODY_BYTES = 4096;
 const MAX_CLIENTS = 20;
 // 画面更新の最小間隔
@@ -115,6 +117,7 @@ export class DashboardServer {
         private readonly config: Config,
         private readonly collector: Collector,
         private readonly originator: Originator,
+        private readonly controller: CallController,
         private readonly webRoot: string,
         private readonly staticEntries: Map<string, StaticEntry>,
     ) {
@@ -231,35 +234,53 @@ export class DashboardServer {
                 return;
             }
             if (pathName === "/api/originate") {
-                if (request.method !== "POST") {
-                    sendJson(405, { ok: false, message: "Method Not Allowed" }, { Allow: "POST" });
-                    return;
-                }
-                // 状態を変える操作のため、他サイトのフォーム送信 (CSRF) を拒否する
-                // ブラウザは POST に必ず Origin を付けるため、無い・異なる場合は拒否する
-                const origin = request.headers.origin;
-                if (origin == null || !this.isSameOrigin(origin)) {
-                    sendJson(403, { ok: false, message: "Forbidden" });
-                    return;
-                }
-                // text/plain などの「単純リクエスト」を拒否し、JSON だけを受け付ける
-                if (!/^application\/json(?:;|$)/i.test(request.headers["content-type"] ?? "")) {
-                    sendJson(415, { ok: false, message: "Content-Type は application/json にしてください" });
-                    return;
-                }
-                const body = await readJsonBody(request);
-                sendJson(200, await this.originator.originate(body));
+                sendJson(200, await this.originator.originate(await this.readPostJson(request)));
+                return;
+            }
+            if (pathName === "/api/calls/respond") {
+                sendJson(200, await this.controller.respond(await this.readPostJson(request)));
+                return;
+            }
+            if (pathName === "/api/calls/hangup") {
+                sendJson(200, await this.controller.hangup(await this.readPostJson(request)));
                 return;
             }
             sendJson(404, { ok: false, message: "Not Found" });
         } catch (error: unknown) {
-            if (error instanceof OriginateError) {
-                sendJson(error.status, { ok: false, message: error.message });
+            if (error instanceof ApiError) {
+                // 405 は POST 専用 API に GET などが来たとき (readPostJson)
+                sendJson(
+                    error.status,
+                    { ok: false, message: error.message },
+                    error.status === 405 ? { Allow: "POST" } : {},
+                );
                 return;
             }
             console.error("dashboard: api error", error instanceof Error ? error.message : error);
             sendJson(500, { ok: false, message: "内部エラーが発生しました" });
         }
+    }
+
+    /**
+     * 状態を変える API (POST) の共通の検査をして、本文の JSON を返す
+     *
+     * @throws {ApiError} 405: POST 以外 / 403: Origin 不一致 / 415: JSON 以外 / 413・400: 本文の不備
+     */
+    private async readPostJson(request: http.IncomingMessage): Promise<unknown> {
+        if (request.method !== "POST") {
+            throw new ApiError("Method Not Allowed", 405);
+        }
+        // 他サイトのフォーム送信 (CSRF) を拒否する
+        // ブラウザは POST に必ず Origin を付けるため、無い・異なる場合は拒否する
+        const origin = request.headers.origin;
+        if (origin == null || !this.isSameOrigin(origin)) {
+            throw new ApiError("Forbidden", 403);
+        }
+        // text/plain などの「単純リクエスト」を拒否し、JSON だけを受け付ける
+        if (!/^application\/json(?:;|$)/i.test(request.headers["content-type"] ?? "")) {
+            throw new ApiError("Content-Type は application/json にしてください", 415);
+        }
+        return readJsonBody(request);
     }
 
     private handleUpgrade(request: http.IncomingMessage, socket: Duplex, head: Buffer): void {

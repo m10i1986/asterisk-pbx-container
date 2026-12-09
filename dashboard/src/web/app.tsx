@@ -53,7 +53,7 @@ export function App() {
                     <>
                         <SummaryTiles state={state} elapsedSec={elapsedSec} />
                         <RegistrationsPanel registrations={state.registrations} elapsedSec={elapsedSec} />
-                        <CallsPanel calls={state.calls} elapsedSec={elapsedSec} />
+                        <CallsPanel calls={state.calls} elapsedSec={elapsedSec} isAmiConnected={state.isAmiConnected} />
                         <OriginatePanel endpoints={state.endpoints} isAmiConnected={state.isAmiConnected} />
                         <EndpointsPanel endpoints={state.endpoints} contacts={state.contacts} />
                     </>
