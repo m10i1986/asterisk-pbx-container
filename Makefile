@@ -83,7 +83,7 @@ logs: ## journalctl --user でログ追跡
 	journalctl --user -u $(UNIT) -f
 
 cli: ## Asterisk CLI に接続
-	podman exec -it $(NAME) asterisk -rvvv
+	podman exec -it $(NAME) asterisk -rvv
 
 shell: ## コンテナ内シェル
 	podman exec -it $(NAME) sh
