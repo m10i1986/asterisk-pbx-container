@@ -17,6 +17,7 @@ PLATFORM ?=
 PROJECT_DIR  := $(CURDIR)
 IMAGES_DIR   := $(PROJECT_DIR)/images
 DATA_DIR     ?= $(PROJECT_DIR)/data
+WORKSPACE_DIR ?= $(PROJECT_DIR)/workspace
 # podman のイメージストレージをプロジェクト配下に置く (OS 側の容量を圧迫しない)
 STORAGE_ROOT := $(PROJECT_DIR)/.podman/storage
 STORAGE_CONF := $(PROJECT_DIR)/.podman/storage.conf
@@ -59,9 +60,9 @@ load: storage ## images/ の tar を読み込み (共通タグ latest も付与)
 	podman tag $(TAG_ARCH) $(TAG)
 
 install: storage ## Quadlet 配置 → systemctl --user で有効化・起動
-	@mkdir -p $(DATA_DIR)/{etc,lib,spool,log} $(QUADLET_DIR)
+	@mkdir -p $(DATA_DIR)/{etc,lib,spool,log} $(WORKSPACE_DIR)/{mp3,tmp} $(QUADLET_DIR)
 	@podman image exists $(TAG) || { echo "イメージ $(TAG) がありません。make build か make load を先に実行してください"; exit 1; }
-	sed -e 's|@DATA_DIR@|$(DATA_DIR)|g' -e 's|@TZ@|$(TZ)|g' -e 's|@STORAGE_CONF@|$(STORAGE_CONF)|g' \
+	sed -e 's|@DATA_DIR@|$(DATA_DIR)|g' -e 's|@WORKSPACE_DIR@|$(WORKSPACE_DIR)|g' -e 's|@TZ@|$(TZ)|g' -e 's|@STORAGE_CONF@|$(STORAGE_CONF)|g' \
 	  asterisk.container.in > $(QUADLET_DIR)/$(NAME).container
 	systemctl --user daemon-reload
 	systemctl --user start $(UNIT)

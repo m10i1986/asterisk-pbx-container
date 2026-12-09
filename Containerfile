@@ -15,12 +15,24 @@ RUN apk add --no-cache \
         asterisk-sounds-en \
         asterisk-sounds-moh \
         asterisk-srtp \
+        mpg123 \
+        tiff-tools \
         tzdata \
         tini \
     # 永続化ディレクトリを bind mount しても初期設定を復元できるよう退避
     && mkdir -p /usr/share/asterisk-defaults \
     && cp -a /etc/asterisk /usr/share/asterisk-defaults/etc \
     && install -d -o asterisk -g asterisk /var/run/asterisk /var/log/asterisk /var/spool/asterisk /var/lib/asterisk
+
+# 日本語コア音声 (language=ja 用 / ulaw 版)。SHA1 で改ざん・破損を検出する
+ARG SOUNDS_JA_VERSION=1.6.1
+ARG SOUNDS_JA_SHA1=ce00afea0e7e7310a7bc5096f23162efcd437a48
+RUN f=asterisk-core-sounds-ja-ulaw-${SOUNDS_JA_VERSION}.tar.gz \
+    && wget -q -O "/tmp/$f" "https://downloads.asterisk.org/pub/telephony/sounds/releases/$f" \
+    && echo "${SOUNDS_JA_SHA1}  /tmp/$f" | sha1sum -c - \
+    && mkdir -p /usr/share/asterisk/sounds/ja \
+    && tar -xzf "/tmp/$f" -C /usr/share/asterisk/sounds/ja \
+    && rm -f "/tmp/$f"
 
 COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
 
