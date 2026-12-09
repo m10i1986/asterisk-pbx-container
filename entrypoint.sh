@@ -23,4 +23,43 @@ noload = res_pjsip_empty_info.so
 noload = res_pjsip_messaging.so
 EOF
 
+# ダッシュボード用の AMI (Asterisk Manager Interface) を localhost 限定で有効化する。
+# 認証情報は起動のたびにランダム生成し、manager.conf (600) とダッシュボードの環境変数にだけ渡す。
+# 権限は参照系 (system/call/reporting) のみ。command / config / originate は与えない。
+start_dashboard() {
+    secret=$(tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 32)
+    (
+        umask 077
+        cat > "$CONF/manager.conf" <<EOF2
+; entrypoint.sh が起動のたびに生成する (手編集しても上書きされる)
+[general]
+enabled = yes
+port = 5038
+bindaddr = 127.0.0.1
+displayconnects = no
+
+[dashboard]
+secret = $secret
+deny = 0.0.0.0/0.0.0.0
+permit = 127.0.0.1/255.255.255.255
+read = system,call,reporting
+write = system,reporting
+EOF2
+    )
+    # ダッシュボードが異常終了しても Asterisk は止めず、5 秒後に再起動する
+    (
+        export AMI_SECRET="$secret" AMI_USER=dashboard
+        while :; do
+            node /opt/dashboard/dist/server/main.js || true
+            echo "entrypoint: dashboard exited, restarting in 5s" >&2
+            sleep 5
+        done
+    ) &
+}
+
+# Asterisk を常駐起動するときだけダッシュボードを起動する (asterisk -V などでは起動しない)
+case "$*" in
+    "asterisk -f"*) start_dashboard ;;
+esac
+
 exec "$@"

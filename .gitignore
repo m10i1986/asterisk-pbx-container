@@ -1,3 +1,6 @@
 .podman/
 data/
 images/
+dashboard/node_modules/
+dashboard/dist/
+dashboard/dist-test/

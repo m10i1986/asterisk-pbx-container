@@ -1,0 +1,9 @@
+# ビルドコンテキストから除外する (イメージに不要 / 巨大 / 権限が異なるもの)
+.git
+.podman
+data
+images
+workspace
+dashboard/node_modules
+dashboard/dist
+dashboard/dist-test

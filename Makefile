@@ -11,6 +11,8 @@ SHELL := /bin/bash
 NAME     ?= asterisk
 ALPINE   ?= 3.25
 TZ       ?= Asia/Tokyo
+# ダッシュボードの待受ポート (127.0.0.1 のみ。network=host のためホスト側で空いているポートを指定)
+DASHBOARD_PORT ?= 8181
 # 空なら実行環境のアーキテクチャでビルド。例: PLATFORM=linux/amd64 (要 qemu-user-static)
 PLATFORM ?=
 
@@ -64,7 +66,7 @@ install: storage ## Quadlet 配置 → systemctl --user で有効化・起動
 	@podman image exists $(TAG) || { echo "イメージ $(TAG) がありません。make build か make load を先に実行してください"; exit 1; }
 	sed -e 's|@NAME@|$(NAME)|g' -e 's|@TAG@|$(TAG)|g' \
 	    -e 's|@PROJECT_DIR@|$(PROJECT_DIR)|g' -e 's|@DATA_DIR@|$(DATA_DIR)|g' \
-	    -e 's|@WORKSPACE_DIR@|$(WORKSPACE_DIR)|g' -e 's|@TZ@|$(TZ)|g' \
+	    -e 's|@WORKSPACE_DIR@|$(WORKSPACE_DIR)|g' -e 's|@TZ@|$(TZ)|g' -e 's|@DASHBOARD_PORT@|$(DASHBOARD_PORT)|g' \
 	    -e 's|@STORAGE_CONF@|$(STORAGE_CONF)|g' \
 	    asterisk.container.in > $(QUADLET_DIR)/$(NAME).container
 	systemctl --user daemon-reload
