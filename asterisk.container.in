@@ -6,8 +6,8 @@ Wants=network-online.target
 After=network-online.target
 
 [Container]
-ContainerName=asterisk
-Image=localhost/asterisk:latest
+ContainerName=@NAME@
+Image=@TAG@
 # ローカルビルド/ロード済みのイメージのみ使用 (レジストリへ取りに行かない)
 Pull=never
 # SIP/RTP の広いポート範囲と NAT 越えのため host ネットワーク
@@ -18,8 +18,8 @@ Volume=@DATA_DIR@/lib:/var/lib/asterisk:Z,U
 Volume=@DATA_DIR@/spool:/var/spool/asterisk:Z,U
 Volume=@DATA_DIR@/log:/var/log/asterisk:Z,U
 # ダイヤルプランが参照する作業ディレクトリ (mp3: 読み取り専用 / tmp: FAX 一時ファイル)
-Volume=@WORKSPACE_DIR@/mp3:/opt/workspace/asterisk/mp3:ro,Z
-Volume=@WORKSPACE_DIR@/tmp:/opt/workspace/asterisk/tmp:Z,U
+Volume=@WORKSPACE_DIR@/mp3:/opt/asterisk/workspace/mp3:ro,Z
+Volume=@WORKSPACE_DIR@/tmp:/opt/asterisk/workspace/tmp:Z,U
 # Containerfile の HEALTHCHECK を利用 (build は docker 形式)
 Notify=healthy
 
