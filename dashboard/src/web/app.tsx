@@ -5,6 +5,7 @@ import { EndpointsPanel } from "@/components/endpoints-panel";
 import { RegistrationsPanel } from "@/components/registrations-panel";
 import { ConnectionBadge } from "@/components/status-badge";
 import { SummaryTiles } from "@/components/summary-tiles";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useDashboard } from "@/hooks/use-dashboard";
 import { useNow } from "@/hooks/use-now";
@@ -35,6 +36,7 @@ export function App() {
                     <span>
                         最終更新 {state == null ? "-" : new Date(state.generatedAtMs).toLocaleTimeString("ja-JP")}
                     </span>
+                    <ThemeToggle />
                 </div>
             </header>
             <main className="mx-auto grid max-w-5xl gap-5 p-5">

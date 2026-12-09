@@ -3,14 +3,10 @@ import { createRoot } from "react-dom/client";
 
 import { App } from "./app.tsx";
 import "./index.css";
+import { applyTheme, readStoredTheme } from "./lib/theme.ts";
 
-// OS のダークモード設定に追従する
-const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
-function applyColorScheme(): void {
-    document.documentElement.classList.toggle("dark", darkQuery.matches);
-}
-applyColorScheme();
-darkQuery.addEventListener("change", applyColorScheme);
+// 初回描画前にテーマを反映して、ちらつきを抑える (以降は useTheme が管理する)
+applyTheme(readStoredTheme());
 
 const rootElement = document.getElementById("root");
 if (rootElement == null) {
