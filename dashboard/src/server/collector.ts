@@ -4,6 +4,7 @@ import type { Call, CallChannel, Contact, CoreInfo, DashboardState, Endpoint, Re
 
 import type { AmiClient } from "./ami-client.ts";
 import type { AmiMessage } from "./ami-parser.ts";
+import { readRegistrationExpiries } from "./cli-registrations.ts";
 
 // 変更通知をまとめる間隔 (イベントが連続しても問い合わせを増やさない)
 const REFRESH_DEBOUNCE_MS = 300;
@@ -60,7 +61,6 @@ export function toRegistration(message: AmiMessage): Registration {
         name: message.ObjectName ?? "",
         serverUri: message.ServerUri ?? "",
         status: message.Status ?? "Unknown",
-        nextRegistrationSec: toNumber(message.NextReg),
     };
 }
 
@@ -142,7 +142,11 @@ export class Collector extends EventEmitter<CollectorEvents> {
     // Asterisk の起動時刻 (エポックミリ秒)
     private startedAtMs?: number;
 
-    constructor(private readonly ami: AmiClient) {
+    constructor(
+        private readonly ami: AmiClient,
+        // 登録名 → 次回更新までの秒数 (テストで差し替える)
+        private readonly readExpiries: () => Promise<Map<string, number>> = readRegistrationExpiries,
+    ) {
         super();
         ami.on("connected", () => {
             this.state.isAmiConnected = true;
@@ -238,9 +242,15 @@ export class Collector extends EventEmitter<CollectorEvents> {
         switch (section) {
             case "registrations": {
                 // AuthDetail などの付随イベントにはパスワードが含まれるため、必ず種別で絞り込む
-                const events = await this.sendList("PJSIPShowRegistrationsOutbound");
-                const registrations = events.filter((event) => event.Event === "OutboundRegistrationDetail");
-                return { registrations: registrations.map(toRegistration).sort(byName) };
+                const [events, expiries] = await Promise.all([
+                    this.sendList("PJSIPShowRegistrationsOutbound"),
+                    this.readExpiries(),
+                ]);
+                const registrations = events
+                    .filter((event) => event.Event === "OutboundRegistrationDetail")
+                    .map(toRegistration)
+                    .map((registration) => ({ ...registration, nextRegistrationSec: expiries.get(registration.name) }));
+                return { registrations: registrations.sort(byName) };
             }
             case "contacts": {
                 const events = await this.sendList("PJSIPShowContacts");

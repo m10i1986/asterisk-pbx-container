@@ -17,7 +17,7 @@ test("toRegistration は許可した項目だけを返す (パスワード等を
         ObjectName: "125401",
         ServerUri: "sip:example.com",
         Status: "Registered",
-        NextReg: "1452",
+        NextReg: "0",
         Password: "secret-value",
         OutboundAuth: "125401",
     });
@@ -25,7 +25,6 @@ test("toRegistration は許可した項目だけを返す (パスワード等を
         name: "125401",
         serverUri: "sip:example.com",
         status: "Registered",
-        nextRegistrationSec: 1452,
     });
     assert.ok(!JSON.stringify(registration).includes("secret-value"));
 });
@@ -77,7 +76,7 @@ test("Collector は AuthDetail を除外し、該当なしの Error を空配列
         ],
         PJSIPShowContacts: new Error("No Contacts found"),
     });
-    const collector = new Collector(fake as unknown as AmiClient);
+    const collector = new Collector(fake as unknown as AmiClient, async () => new Map([["100", 1575]]));
     const changed = new Promise<void>((resolve) => collector.once("change", resolve));
     fake.emit("event", { Event: "FullyBooted", Uptime: "60" });
     fake.emit("connected");
@@ -86,6 +85,8 @@ test("Collector は AuthDetail を除外し、該当なしの Error を空配列
     const state = collector.getState();
     assert.equal(state.registrations.length, 1);
     assert.equal(state.registrations[0]?.name, "100");
+    // 次回更新までの秒数は CLI 由来の値を使う (AMI の NextReg は常に 0)
+    assert.equal(state.registrations[0]?.nextRegistrationSec, 1575);
     assert.deepEqual(state.contacts, []);
     assert.equal(state.lastError, undefined);
     assert.ok(!JSON.stringify(state).includes("secret-value"));
