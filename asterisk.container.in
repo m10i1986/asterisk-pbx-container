@@ -26,6 +26,8 @@ Notify=healthy
 [Service]
 # イメージストレージをプロジェクト配下に置く
 Environment=CONTAINERS_STORAGE_CONF=@STORAGE_CONF@
+# 起動のたびに conf/*.conf を data/etc へ配置 (所有者・権限も設定)
+ExecStartPre=@PROJECT_DIR@/deploy-conf.sh @PROJECT_DIR@/conf @DATA_DIR@/etc
 Restart=always
 RestartSec=5
 TimeoutStartSec=120
