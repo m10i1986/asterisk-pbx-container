@@ -1,0 +1,31 @@
+# Quadlet (rootless / ユーザー systemd) ユニット
+# `make install` が @...@ を置換して ~/.config/containers/systemd/ へ配置する
+[Unit]
+Description=Asterisk PBX (Alpine, Podman Quadlet)
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=asterisk
+Image=localhost/asterisk:latest
+# ローカルビルド/ロード済みのイメージのみ使用 (レジストリへ取りに行かない)
+Pull=never
+# SIP/RTP の広いポート範囲と NAT 越えのため host ネットワーク
+Network=host
+Environment=TZ=@TZ@
+Volume=@DATA_DIR@/etc:/etc/asterisk:Z,U
+Volume=@DATA_DIR@/lib:/var/lib/asterisk:Z,U
+Volume=@DATA_DIR@/spool:/var/spool/asterisk:Z,U
+Volume=@DATA_DIR@/log:/var/log/asterisk:Z,U
+# Containerfile の HEALTHCHECK を利用 (build は docker 形式)
+Notify=healthy
+
+[Service]
+# イメージストレージをプロジェクト配下に置く
+Environment=CONTAINERS_STORAGE_CONF=@STORAGE_CONF@
+Restart=always
+RestartSec=5
+TimeoutStartSec=120
+
+[Install]
+WantedBy=default.target
