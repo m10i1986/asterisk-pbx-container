@@ -9,6 +9,7 @@ import type { ServerMessage } from "../shared/types.ts";
 
 import type { Collector } from "./collector.ts";
 import type { Config } from "./config.ts";
+import { OriginateError, type Originator } from "./originate.ts";
 
 const CONTENT_TYPES: Record<string, string> = {
     ".html": "text/html; charset=utf-8",
@@ -47,6 +48,44 @@ export async function loadStaticEntries(webRoot: string): Promise<Map<string, St
     return entries;
 }
 
+/**
+ * リクエスト本文を JSON として読む (サイズ上限あり)
+ *
+ * @throws {OriginateError} 413: 上限超過 / 400: JSON として解釈できない
+ */
+function readJsonBody(request: http.IncomingMessage): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        let isTooLarge = false;
+        request.on("data", (chunk: Buffer) => {
+            size += chunk.length;
+            if (isTooLarge) {
+                return;
+            }
+            if (size > MAX_BODY_BYTES) {
+                // 接続は切らず (413 を返せるように)、残りは読み捨てる
+                isTooLarge = true;
+                chunks.length = 0;
+                reject(new OriginateError("リクエストが大きすぎます", 413));
+                return;
+            }
+            chunks.push(chunk);
+        });
+        request.on("end", () => {
+            if (isTooLarge) {
+                return;
+            }
+            try {
+                resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+            } catch {
+                reject(new OriginateError("JSON として解釈できません", 400));
+            }
+        });
+        request.on("error", reject);
+    });
+}
+
 const SECURITY_HEADERS: Record<string, string> = {
     "Content-Security-Policy":
         "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
@@ -54,6 +93,8 @@ const SECURITY_HEADERS: Record<string, string> = {
     "Referrer-Policy": "no-referrer",
 };
 
+// 発信 API のリクエスト本文の上限
+const MAX_BODY_BYTES = 4096;
 const MAX_CLIENTS = 20;
 // 画面更新の最小間隔
 const BROADCAST_INTERVAL_MS = 500;
@@ -73,6 +114,7 @@ export class DashboardServer {
     constructor(
         private readonly config: Config,
         private readonly collector: Collector,
+        private readonly originator: Originator,
         private readonly webRoot: string,
         private readonly staticEntries: Map<string, StaticEntry>,
     ) {
@@ -119,6 +161,10 @@ export class DashboardServer {
         if (origin == null) {
             return true;
         }
+        return this.isSameOrigin(origin);
+    }
+
+    private isSameOrigin(origin: string): boolean {
         return this.config.allowedHosts.some((host) => origin === `http://${host}`);
     }
 
@@ -128,12 +174,16 @@ export class DashboardServer {
             response.writeHead(403, { ...headers, "Cache-Control": "no-store" }).end("Forbidden");
             return;
         }
+
+        const url = new URL(request.url ?? "/", "http://localhost");
+        if (url.pathname.startsWith("/api/")) {
+            await this.handleApi(request, response, url.pathname, headers);
+            return;
+        }
         if (request.method !== "GET" && request.method !== "HEAD") {
             response.writeHead(405, { ...headers, Allow: "GET, HEAD" }).end("Method Not Allowed");
             return;
         }
-
-        const url = new URL(request.url ?? "/", "http://localhost");
         if (url.pathname === "/healthz") {
             response
                 .writeHead(200, { ...headers, "Content-Type": "text/plain", "Cache-Control": "no-store" })
@@ -152,6 +202,63 @@ export class DashboardServer {
             response.end(request.method === "HEAD" ? undefined : body);
         } catch {
             response.writeHead(500, headers).end("Internal Server Error");
+        }
+    }
+
+    private async handleApi(
+        request: http.IncomingMessage,
+        response: http.ServerResponse,
+        pathName: string,
+        headers: Record<string, string>,
+    ): Promise<void> {
+        const sendJson = (status: number, body: unknown, extra: Record<string, string> = {}): void => {
+            response
+                .writeHead(status, {
+                    ...headers,
+                    ...extra,
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Cache-Control": "no-store",
+                })
+                .end(JSON.stringify(body));
+        };
+        try {
+            if (pathName === "/api/media") {
+                if (request.method !== "GET") {
+                    sendJson(405, { ok: false, message: "Method Not Allowed" }, { Allow: "GET" });
+                    return;
+                }
+                sendJson(200, await this.originator.listMedia());
+                return;
+            }
+            if (pathName === "/api/originate") {
+                if (request.method !== "POST") {
+                    sendJson(405, { ok: false, message: "Method Not Allowed" }, { Allow: "POST" });
+                    return;
+                }
+                // 状態を変える操作のため、他サイトのフォーム送信 (CSRF) を拒否する
+                // ブラウザは POST に必ず Origin を付けるため、無い・異なる場合は拒否する
+                const origin = request.headers.origin;
+                if (origin == null || !this.isSameOrigin(origin)) {
+                    sendJson(403, { ok: false, message: "Forbidden" });
+                    return;
+                }
+                // text/plain などの「単純リクエスト」を拒否し、JSON だけを受け付ける
+                if (!/^application\/json(?:;|$)/i.test(request.headers["content-type"] ?? "")) {
+                    sendJson(415, { ok: false, message: "Content-Type は application/json にしてください" });
+                    return;
+                }
+                const body = await readJsonBody(request);
+                sendJson(200, await this.originator.originate(body));
+                return;
+            }
+            sendJson(404, { ok: false, message: "Not Found" });
+        } catch (error: unknown) {
+            if (error instanceof OriginateError) {
+                sendJson(error.status, { ok: false, message: error.message });
+                return;
+            }
+            console.error("dashboard: api error", error instanceof Error ? error.message : error);
+            sendJson(500, { ok: false, message: "内部エラーが発生しました" });
         }
     }
 

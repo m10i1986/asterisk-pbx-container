@@ -13,29 +13,57 @@ import type { AmiClient } from "./ami-client.ts";
 import { Collector } from "./collector.ts";
 import type { Config } from "./config.ts";
 import { DashboardServer, loadStaticEntries } from "./http-server.ts";
+import { type OriginateAmi, Originator } from "./originate.ts";
 
 let server: DashboardServer;
 let port = 0;
+// Originate として AMI へ送られた内容
+const sentActions: Array<{ action: string; params: Record<string, string> }> = [];
 
 function hostHeader(): string {
     return `127.0.0.1:${port}`;
 }
 
-type SimpleResponse = { status: number; headers: http.IncomingHttpHeaders };
+type SimpleResponse = { status: number; headers: http.IncomingHttpHeaders; body: string };
 
 // fetch は Host ヘッダを上書きできないため、node:http で任意の Host を送る
-function request(pathName: string, headers: Record<string, string> = {}): Promise<SimpleResponse> {
+function request(
+    pathName: string,
+    headers: Record<string, string> = {},
+    options: { method?: string; body?: string } = {},
+): Promise<SimpleResponse> {
     return new Promise((resolve, reject) => {
         const req = http.request(
-            { host: "127.0.0.1", port, path: pathName, headers: { Host: hostHeader(), ...headers } },
+            {
+                host: "127.0.0.1",
+                port,
+                path: pathName,
+                method: options.method ?? "GET",
+                headers: { Host: hostHeader(), ...headers },
+            },
             (response) => {
-                response.resume();
-                resolve({ status: response.statusCode ?? 0, headers: response.headers });
+                const chunks: Buffer[] = [];
+                response.on("data", (chunk: Buffer) => chunks.push(chunk));
+                response.on("end", () =>
+                    resolve({
+                        status: response.statusCode ?? 0,
+                        headers: response.headers,
+                        body: Buffer.concat(chunks).toString("utf8"),
+                    }),
+                );
             },
         );
         req.on("error", reject);
-        req.end();
+        req.end(options.body);
     });
+}
+
+function postOriginate(body: unknown, headers: Record<string, string> = {}): Promise<SimpleResponse> {
+    return request(
+        "/api/originate",
+        { Origin: `http://${hostHeader()}`, "Content-Type": "application/json", ...headers },
+        { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) },
+    );
 }
 
 before(async () => {
@@ -49,11 +77,35 @@ before(async () => {
         amiPort: 5038,
         amiUser: "dashboard",
         amiSecret: "unused",
+        mp3Dir: "",
+        faxDir: "",
         allowedHosts: [],
     };
     const fakeAmi = Object.assign(new EventEmitter(), { isConnected: false });
     const collector = new Collector(fakeAmi as unknown as AmiClient);
-    server = new DashboardServer(config, collector, webRoot, await loadStaticEntries(webRoot));
+
+    const mp3Dir = await mkdtemp(path.join(tmpdir(), "dashboard-mp3-"));
+    const faxDir = await mkdtemp(path.join(tmpdir(), "dashboard-fax-"));
+    await writeFile(path.join(mp3Dir, "shine.mp3"), "");
+    await writeFile(path.join(faxDir, "fax_tx.tiff"), "");
+    // Originate を受けたら、次のイベントとして OriginateResponse を返す AMI
+    const originateAmi = Object.assign(new EventEmitter(), {
+        isConnected: true,
+        send: async (action: string, params: Record<string, string> = {}) => {
+            sentActions.push({ action, params });
+            setImmediate(() =>
+                originateAmi.emit("event", { Event: "OriginateResponse", ActionID: "1", Response: "Success" }),
+            );
+            return { response: { Response: "Success", ActionID: "1" }, events: [] };
+        },
+    });
+    const originator = new Originator(
+        originateAmi as unknown as OriginateAmi,
+        () => ["125401", "anonymous"],
+        { mp3Dir, faxDir },
+        () => undefined,
+    );
+    server = new DashboardServer(config, collector, originator, webRoot, await loadStaticEntries(webRoot));
     await server.listen();
     port = (server.address() as AddressInfo).port;
     config.allowedHosts.push(`127.0.0.1:${port}`);
@@ -96,4 +148,69 @@ function openSocket(origin?: string): Promise<"open" | "rejected"> {
 test("WebSocket: 他サイトの Origin は拒否し、同一 Origin は受け付ける", async () => {
     assert.equal(await openSocket("http://evil.example"), "rejected");
     assert.equal(await openSocket(`http://127.0.0.1:${port}`), "open");
+});
+
+test("GET /api/media は選択できるファイル名 (拡張子なし) を返す", async () => {
+    const response = await request("/api/media");
+    assert.equal(response.status, 200);
+    assert.deepEqual(JSON.parse(response.body), { mp3: ["shine"], tiff: ["fax_tx"] });
+});
+
+test("POST /api/originate: 正しい依頼は AMI Originate へ変換される", async () => {
+    sentActions.length = 0;
+    const response = await postOriginate({
+        endpoint: "125401",
+        function: "mp3",
+        destination: "0312345678",
+        media: "shine",
+    });
+    assert.equal(response.status, 200);
+    assert.equal(JSON.parse(response.body).ok, true);
+    assert.equal(sentActions.length, 1);
+    assert.equal(sentActions[0]?.action, "Originate");
+    assert.equal(sentActions[0]?.params.Channel, "PJSIP/0312345678@125401");
+});
+
+test("POST /api/originate: Origin が無い・異なる場合は 403 (CSRF 対策)", async () => {
+    sentActions.length = 0;
+    const payload = { endpoint: "125401", function: "mp3", destination: "0312345678", media: "shine" };
+    const noOrigin = await request(
+        "/api/originate",
+        { "Content-Type": "application/json" },
+        { method: "POST", body: JSON.stringify(payload) },
+    );
+    assert.equal(noOrigin.status, 403);
+    assert.equal((await postOriginate(payload, { Origin: "http://evil.example" })).status, 403);
+    assert.equal(sentActions.length, 0);
+});
+
+test("POST /api/originate: JSON 以外の Content-Type は 415、想定外の Host は 403", async () => {
+    const payload = { endpoint: "125401", function: "mp3", destination: "0312345678", media: "shine" };
+    assert.equal((await postOriginate(payload, { "Content-Type": "text/plain" })).status, 415);
+    assert.equal((await postOriginate(payload, { Host: "evil.example" })).status, 403);
+});
+
+test("POST /api/originate: 不正な入力は 400、大きすぎる本文は 413、JSON 以外は 400", async () => {
+    sentActions.length = 0;
+    assert.equal(
+        (await postOriginate({ endpoint: "125401", function: "mp3", destination: "1,2", media: "shine" })).status,
+        400,
+    );
+    assert.equal(
+        (await postOriginate({ endpoint: "nope", function: "mp3", destination: "123", media: "shine" })).status,
+        400,
+    );
+    assert.equal(
+        (await postOriginate({ endpoint: "125401", function: "mp3", destination: "123", media: "../x" })).status,
+        400,
+    );
+    assert.equal((await postOriginate("{not json")).status, 400);
+    assert.equal((await postOriginate(JSON.stringify({ pad: "x".repeat(10_000) }))).status, 413);
+    assert.equal(sentActions.length, 0);
+});
+
+test("API は許可したメソッドだけ受け付ける", async () => {
+    assert.equal((await request("/api/originate")).status, 405);
+    assert.equal((await request("/api/media", {}, { method: "POST" })).status, 405);
+    assert.equal((await request("/api/unknown")).status, 404);
 });

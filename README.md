@@ -83,18 +83,46 @@ WebSocket で状態を push するため、画面は自動更新されます。
 | 登録状況 | アウトバウンド登録 (`type=registration`) の状態と次回更新までの時間 |
 | 通話状況 | 通話ごとのチャネル、発信/相手番号、アプリケーション、経過時間 |
 | エンドポイント | デバイス状態、通話数、端末が登録した連絡先 (遅延・User-Agent) |
+| 発信 | エンドポイント・機能・発信先・ファイルを選んで発信 (下記「画面からの発信」) |
 
 - **待受は `127.0.0.1` のみ**です。別マシンから見る場合は SSH ポートフォワードを使います:
   `ssh -L 8181:localhost:8181 <ホスト>` → ブラウザで `http://localhost:8181/`
 - ポートは `DASHBOARD_PORT` で変更します (既定 8181)。`network=host` のため、ホスト側で空いているポートを指定してください。
   `make install DASHBOARD_PORT=8282`
-- 状態は Asterisk の **AMI** から取得します (専用の ARI/HTTP は使いません)。`entrypoint.sh` が `manager.conf` を
-  起動のたびに生成します。`127.0.0.1:5038` のみ・ランダムなパスワード・参照系の権限 (`system,call,reporting`)
-  だけで、`command` / `originate` は許可しません。`conf/` に `manager.conf` を置く必要はありません。
+- 状態の取得と発信は Asterisk の **AMI** で行います (ARI/HTTP は使いません)。`entrypoint.sh` が `manager.conf` を
+  起動のたびに生成します。`127.0.0.1:5038` のみ・ランダムなパスワードで、権限は参照系 (`system,call,reporting`) と
+  発信 (`originate`) だけです。`command` / `config` は許可しません。`conf/` に `manager.conf` を置く必要はありません。
 - ダッシュボードが異常終了しても Asterisk は止まらず、5 秒後に自動再起動します (`make logs` に `dashboard:` で出力)。
 - ブラウザには AMI の生データを渡さず、表示項目だけを転送します (AMI の応答にはパスワードが含まれるため)。
   Host / Origin を検証し、`localhost` 以外の Host や他サイトからの WebSocket 接続は拒否します。
 - 通話履歴 (終了した通話) は保持しません。現在の状態のみ表示します。
+
+### 画面からの発信
+「発信」パネルで **エンドポイント (発信元) / 機能 / 発信先 / ファイル** を選んで実行します。
+`call_mp3.py` `send_fax.py` (ARI 版) と同じ動作を、AMI の `Originate` で行います。
+
+| 機能 | ダイヤルプラン | 選ぶファイル |
+|---|---|---|
+| MP3 再生 | `func_mp3_ncs` (`ARG1` に MP3 名) | `workspace/mp3/NCS/*.mp3` |
+| FAX 送信 | `func_send_fax` (`TIFF_FILENAME` に TIFF 名、発信者番号はエンドポイント名) | `workspace/tmp/*.tiff` |
+| 外部通話 (DTMF 送出) | `func_external_call` | なし |
+
+- 実行前に確認が表示されます。応答または失敗 (話中・輻輳・応答なし) が確定するまで最大 40 秒待ち、結果を画面に出します。
+  応答した通話は「通話状況」に表示されます。
+- ファイル名は拡張子を除いて表示します。ダイヤルプランが拡張子を付けて参照するため、`.mp3` / `.tiff` 以外や、
+  使える文字 (`A-Z a-z 0-9 . _ -`) 以外を含む名前 (空白・日本語など) は一覧に出ません。
+- 発信先は 2〜20 桁の数字のみです (ダイヤルプランの `_X.` が 2 文字以上に一致するため)。`anonymous` は発信元に選べません。
+- 機能を足すときは `dashboard/src/shared/call-functions.ts` (表示) と `dashboard/src/server/originate.ts`
+  (コンテキスト・変数) の両方に追加します。ブラウザはコンテキスト名を送れず、サーバが機能 ID から決めます。
+- 受付けた発信は `make logs` に `dashboard: originate ...` として記録されます。
+- ファイルの置き場は環境変数 `MEDIA_MP3_DIR` / `MEDIA_FAX_DIR` で変更できます
+  (既定は `/opt/asterisk/workspace/mp3/NCS` と `/opt/asterisk/workspace/tmp`)。
+
+**セキュリティ上の注意:** 発信は認証なしで `http://localhost:8181/` から実行できます。待受は 127.0.0.1 のみですが、
+`network=host` のため **このホストにログインできる利用者は誰でも発信できます** (実回線の通話料金が発生)。
+共有のホストでは SSH ポートフォワードを使う利用者を限定するか、AMI の `write` から `originate` を外してください。
+Host / Origin の検証、JSON 以外の拒否、本文サイズ上限、同時発信数の上限 (3 件)、
+エンドポイント・ファイルの実在確認、入力文字の制限を行っています。
 
 ### ダッシュボードの開発
 `dashboard/` で `pnpm` を使います (Node.js 24 以降)。
@@ -106,7 +134,7 @@ pnpm typecheck && pnpm lint && pnpm test   # 型チェック / Biome / テスト
 pnpm build                                 # dist/ にサーバとブラウザ用をビルド
 ```
 
-画面は `pnpm dev` (Vite) で確認できます。`/ws` はコンテナ内ではなく `127.0.0.1:8181` へ中継されるため、
+画面は `pnpm dev` (Vite) で確認できます (「発信」パネルは動きません: `/api` を中継せず、Origin 検証が開発サーバの Origin を拒否するため)。`/ws` はコンテナ内ではなく `127.0.0.1:8181` へ中継されるため、
 稼働中のダッシュボードが必要です。
 
 ## 注意

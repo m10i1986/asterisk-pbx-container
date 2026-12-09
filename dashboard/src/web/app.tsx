@@ -2,6 +2,7 @@ import { TriangleAlert } from "lucide-react";
 
 import { CallsPanel } from "@/components/calls-panel";
 import { EndpointsPanel } from "@/components/endpoints-panel";
+import { OriginatePanel } from "@/components/originate-panel";
 import { RegistrationsPanel } from "@/components/registrations-panel";
 import { ConnectionBadge } from "@/components/status-badge";
 import { SummaryTiles } from "@/components/summary-tiles";
@@ -53,6 +54,7 @@ export function App() {
                         <SummaryTiles state={state} elapsedSec={elapsedSec} />
                         <RegistrationsPanel registrations={state.registrations} elapsedSec={elapsedSec} />
                         <CallsPanel calls={state.calls} elapsedSec={elapsedSec} />
+                        <OriginatePanel endpoints={state.endpoints} isAmiConnected={state.isAmiConnected} />
                         <EndpointsPanel endpoints={state.endpoints} contacts={state.contacts} />
                     </>
                 )}

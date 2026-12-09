@@ -4,6 +4,7 @@ import { AmiClient } from "./ami-client.ts";
 import { Collector } from "./collector.ts";
 import { loadConfig } from "./config.ts";
 import { DashboardServer, loadStaticEntries } from "./http-server.ts";
+import { Originator } from "./originate.ts";
 
 async function main(): Promise<void> {
     const config = loadConfig();
@@ -17,9 +18,13 @@ async function main(): Promise<void> {
     ami.on("disconnected", (reason) => console.warn(`dashboard: AMI disconnected (${reason})`));
 
     const collector = new Collector(ami);
+    const originator = new Originator(ami, () => collector.getState().endpoints.map((endpoint) => endpoint.name), {
+        mp3Dir: config.mp3Dir,
+        faxDir: config.faxDir,
+    });
     // dist/server/main.js から見た dist/web
     const webRoot = path.join(import.meta.dirname, "..", "web");
-    const server = new DashboardServer(config, collector, webRoot, await loadStaticEntries(webRoot));
+    const server = new DashboardServer(config, collector, originator, webRoot, await loadStaticEntries(webRoot));
 
     await server.listen();
     console.log(`dashboard: listening on http://${config.bind}:${config.port}/`);

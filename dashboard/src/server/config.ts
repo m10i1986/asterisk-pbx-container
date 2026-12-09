@@ -7,6 +7,9 @@ export type Config = {
     amiPort: number;
     amiUser: string;
     amiSecret: string;
+    // 発信で選べる MP3 / FAX (TIFF) の置き場
+    mp3Dir: string;
+    faxDir: string;
     // Host / Origin として許可する値
     allowedHosts: string[];
 };
@@ -48,6 +51,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         amiPort: parsePort(env.AMI_PORT, DEFAULT_AMI_PORT, "AMI_PORT"),
         amiUser: env.AMI_USER ?? "dashboard",
         amiSecret,
+        // ダイヤルプランが参照するパスと一致させる (conf/extensions.conf)
+        mp3Dir: env.MEDIA_MP3_DIR ?? "/opt/asterisk/workspace/mp3/NCS",
+        faxDir: env.MEDIA_FAX_DIR ?? "/opt/asterisk/workspace/tmp",
         allowedHosts: [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`],
     };
 }

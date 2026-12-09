@@ -1,5 +1,7 @@
 // サーバとブラウザで共有する型 (AMI の生データは含めず、表示に必要な項目だけを持つ)
 
+import type { CallFunctionId } from "./call-functions.ts";
+
 // アウトバウンド登録 (type=registration) の状態
 export type Registration = {
     // 登録オブジェクト名
@@ -76,3 +78,24 @@ export type DashboardState = {
 
 // サーバ → ブラウザ
 export type ServerMessage = { type: "snapshot"; state: DashboardState };
+
+// ブラウザ → サーバ: 発信の依頼 (コンテキスト名などはサーバが機能 ID から決める)
+export type OriginateRequest = {
+    endpoint: string;
+    function: CallFunctionId;
+    destination: string;
+    // 機能がファイルを必要とするときの、拡張子を除いたファイル名
+    media?: string;
+};
+
+// サーバ → ブラウザ: 発信の結果 (ok=false のときも message に理由を入れる)
+export type OriginateResponseBody = {
+    ok: boolean;
+    message: string;
+};
+
+// 選択できるファイル (拡張子を除いた名前)
+export type MediaFiles = {
+    mp3: string[];
+    tiff: string[];
+};
