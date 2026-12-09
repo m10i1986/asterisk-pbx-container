@@ -11,7 +11,6 @@ LABEL org.opencontainers.image.title="asterisk" \
 RUN apk add --no-cache \
         asterisk \
         asterisk-fax \
-        asterisk-sample-config \
         asterisk-sounds-en \
         asterisk-sounds-moh \
         asterisk-srtp \
@@ -19,9 +18,6 @@ RUN apk add --no-cache \
         tiff-tools \
         tzdata \
         tini \
-    # 永続化ディレクトリを bind mount しても初期設定を復元できるよう退避
-    && mkdir -p /usr/share/asterisk-defaults \
-    && cp -a /etc/asterisk /usr/share/asterisk-defaults/etc \
     && install -d -o asterisk -g asterisk /var/run/asterisk /var/log/asterisk /var/spool/asterisk /var/lib/asterisk
 
 # 日本語コア音声 (language=ja 用 / ulaw 版)。SHA1 で改ざん・破損を検出する
