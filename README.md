@@ -54,8 +54,10 @@ make restart    # 起動時に conf/*.conf が data/etc へ配置される
 ```
 
 - 配置は `ExecStartPre` で起動時にだけ行われます。`core reload` だけでは `conf/` の変更は反映されません。
-- `conf/` から削除したファイルは `data/etc` に残ります (自動では消えません)。
-  不要になったアカウントのファイルなどは `podman unshare rm data/etc/<ファイル名>` で削除してください。
+- `conf/` に無い `data/etc/*.conf` は、起動時に削除されます (`modules.conf` と `*.conf` 以外は対象外)。
+  `conf/` から消したアカウントのファイルが `#include` で読み込まれ続けることはありません。
+  削除したファイル名は `make logs` (`deploy-conf: remove stale ...`) で確認できます。
+  `data/etc` にだけ手動で置いた `*.conf` も削除されるため、残したい設定は `conf/` に置いてください。
 - `modules.conf` は `entrypoint.sh` が起動のたびに生成します。`conf/` には置きません。
 
 ### アカウント情報 (Git 管理外)
