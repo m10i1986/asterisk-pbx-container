@@ -4,14 +4,15 @@ Alpine Linux 公式パッケージの Asterisk 22 (LTS) を、**x86_64 / aarch64
 (OpenBlocks IX9、Raspberry Pi 想定)。起動は **Quadlet + `systemctl --user`** (rootless)。
 
 含まれるもの: asterisk, asterisk-fax (spandsp), asterisk-srtp, 英語音声, 日本語音声 (ja / ulaw), MOH,
-mpg123 (MP3Player 用), tiff-tools (FAX の PDF 変換用), tini
+mpg123 (MP3Player 用), tiff-tools (FAX の PDF 変換用), tini, nodejs (ダッシュボード用)
 (非 root `asterisk` ユーザで実行)
 
 ## ファイル
 | パス | 役割 |
 |---|---|
 | `Containerfile` | イメージ定義 |
-| `entrypoint.sh` | 起動のたびに `modules.conf` を生成 (pjsip モジュール数の上限対策)。サンプル設定は投入しない |
+| `entrypoint.sh` | 起動のたびに `modules.conf` (pjsip モジュール数の上限対策) と `manager.conf` (ダッシュボード用 AMI) を生成し、ダッシュボードを起動。サンプル設定は投入しない |
+| `dashboard/` | 登録状況・通話状況のダッシュボード (TypeScript / React / shadcn/ui)。`Containerfile` の多段ビルドでイメージに同梱 |
 | `conf/` | **設定の正本**。`*.conf` を起動のたびに `data/etc` へ配置 (下記「設定の変更」) |
 | `deploy-conf.sh` | `conf/*.conf` を `data/etc` へコピーし、所有者・権限を設定 (Quadlet の `ExecStartPre` から実行) |
 | `asterisk.container.in` | Quadlet テンプレート (`make install` で配置) |
@@ -72,7 +73,45 @@ make restart    # 起動時に conf/*.conf が data/etc へ配置される
 最低 1 つずつ (空のコメントだけのファイルでも可) 配置してください。
 `pjsip_account_*.conf` はパスワードを含むため、権限は `600` を推奨します (デプロイ時に `640` へ変更されます)。
 
+## ダッシュボード (登録状況・通話状況)
+コンテナ内で Asterisk と一緒に起動し、**`http://localhost:8181/`** (127.0.0.1 のみ) で表示します。
+WebSocket で状態を push するため、画面は自動更新されます。
+
+| 表示 | 内容 |
+|---|---|
+| サマリ | 登録数 (Registered / 全体)、通話数・チャネル数、エンドポイント数、稼働時間・バージョン |
+| 登録状況 | アウトバウンド登録 (`type=registration`) の状態と次回更新までの時間 |
+| 通話状況 | 通話ごとのチャネル、発信/相手番号、アプリケーション、経過時間 |
+| エンドポイント | デバイス状態、通話数、端末が登録した連絡先 (遅延・User-Agent) |
+
+- **待受は `127.0.0.1` のみ**です。別マシンから見る場合は SSH ポートフォワードを使います:
+  `ssh -L 8181:localhost:8181 <ホスト>` → ブラウザで `http://localhost:8181/`
+- ポートは `DASHBOARD_PORT` で変更します (既定 8181)。`network=host` のため、ホスト側で空いているポートを指定してください。
+  `make install DASHBOARD_PORT=8282`
+- 状態は Asterisk の **AMI** から取得します (専用の ARI/HTTP は使いません)。`entrypoint.sh` が `manager.conf` を
+  起動のたびに生成します。`127.0.0.1:5038` のみ・ランダムなパスワード・参照系の権限 (`system,call,reporting`)
+  だけで、`command` / `originate` は許可しません。`conf/` に `manager.conf` を置く必要はありません。
+- ダッシュボードが異常終了しても Asterisk は止まらず、5 秒後に自動再起動します (`make logs` に `dashboard:` で出力)。
+- ブラウザには AMI の生データを渡さず、表示項目だけを転送します (AMI の応答にはパスワードが含まれるため)。
+  Host / Origin を検証し、`localhost` 以外の Host や他サイトからの WebSocket 接続は拒否します。
+- 通話履歴 (終了した通話) は保持しません。現在の状態のみ表示します。
+
+### ダッシュボードの開発
+`dashboard/` で `pnpm` を使います (Node.js 24 以降)。
+
+```bash
+cd dashboard
+pnpm install
+pnpm typecheck && pnpm lint && pnpm test   # 型チェック / Biome / テスト
+pnpm build                                 # dist/ にサーバとブラウザ用をビルド
+```
+
+画面は `pnpm dev` (Vite) で確認できます。`/ws` はコンテナ内ではなく `127.0.0.1:8181` へ中継されるため、
+稼働中のダッシュボードが必要です。
+
 ## 注意
+- Asterisk は `TZ` を無視して UTC で時刻を出力します (ログや `core show settings` の時刻が JST と 9 時間ずれます)。
+  ダッシュボードは Asterisk の時刻表記に依存しない方式で稼働時間を求めています。
 - `data/` 配下は Quadlet の `:U` により subuid 所有になります。参照・削除は `podman unshare` を使います。
   例: `podman unshare cat data/etc/pjsip.conf` → `podman exec asterisk asterisk -rx 'pjsip show transports'`
 - ダイヤルプランは `/opt/asterisk/workspace/{mp3,tmp}` を参照します。Quadlet がホストの `workspace/{mp3,tmp}` を
