@@ -3,6 +3,7 @@
 #   make save     : images/ に tar 保存 (別マシンへ持ち出し用)
 #   make load     : images/ の tar を読み込む
 #   make install  : Quadlet ユニットを配置し systemctl --user で有効化・起動
+#   make cleanup  : 未使用の過去 build イメージ (<none>) を削除
 #   make help     : 一覧
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
@@ -37,7 +38,7 @@ TAG_ARCH := localhost/$(NAME):latest-$(ARCH)
 TAG      := localhost/$(NAME):latest
 ARCHIVE  := $(IMAGES_DIR)/$(NAME)-$(ARCH).tar
 
-.PHONY: help storage build save load install uninstall start stop restart status logs cli shell clean
+.PHONY: help storage build save load install uninstall start stop restart status logs cli shell clean cleanup
 help: ## このヘルプを表示
 	@grep -E '^[a-z][a-z ]*:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-20s %s\n", $$1, $$2}'
 	@echo; echo "  ARCH=$(ARCH)  STORAGE=$(STORAGE_ROOT)"
@@ -95,3 +96,10 @@ shell: ## コンテナ内シェル
 
 clean: ## イメージ削除 (images/ と data/ は残す)
 	-podman rmi $(TAG) $(TAG_ARCH)
+
+cleanup: storage ## 未使用の過去 build イメージ(<none>)を削除 (タグ付き・使用中は残す)
+	@echo "削除対象 (dangling イメージ):"
+	@podman images --filter dangling=true
+	podman image prune -f
+	@echo "--- 現在のイメージ ---"
+	@podman images
