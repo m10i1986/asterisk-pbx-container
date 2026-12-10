@@ -4,7 +4,7 @@ Alpine Linux 公式パッケージの Asterisk 22 (LTS) を、**x86_64 / aarch64
 (OpenBlocks IX9、Raspberry Pi 想定)。起動は **Quadlet + `systemctl --user`** (rootless)。
 
 含まれるもの: asterisk, asterisk-fax (spandsp), asterisk-srtp, 英語音声, 日本語音声 (ja / ulaw), MOH,
-mpg123 (MP3Player 用), tiff-tools (FAX の PDF 変換用), tini, nodejs (ダッシュボード用)
+mpg123 (MP3Player 用), tiff-tools (FAX の TIFF 変換用), ghostscript (ダッシュボードの PDF → TIFF 変換用), tini, nodejs (ダッシュボード用)
 (非 root `asterisk` ユーザで実行)
 
 ## ファイル
@@ -17,7 +17,7 @@ mpg123 (MP3Player 用), tiff-tools (FAX の PDF 変換用), tini, nodejs (ダッ
 | `deploy-conf.sh` | `conf/*.conf` を `data/etc` へコピーし、所有者・権限を設定 (Quadlet の `ExecStartPre` から実行) |
 | `asterisk.container.in` | Quadlet テンプレート (`make install` で配置) |
 | `Makefile` | build / save / load / install など (`make help` で一覧) |
-| `workspace/` | ダイヤルプランが使う作業ディレクトリ。`mp3/` (読み取り専用) と `tmp/` (FAX 一時ファイル) |
+| `workspace/` | ダイヤルプランが使う作業ディレクトリ。`mp3/` (MP3 音源) と `tmp/` (FAX 一時ファイル)。どちらもダッシュボードの「ファイル管理」から書き込める |
 | `.podman/` | **podman のイメージストレージ** (OS 側を圧迫しない) |
 | `images/` | `make save` で出力するイメージ tar (アーキ別) |
 | `data/` | 設定・DB・ログの永続化先 (`etc lib spool log`) |
@@ -84,6 +84,7 @@ WebSocket で状態を push するため、画面は自動更新されます。
 | 通話状況 | 通話ごとのチャネル、発信/相手番号、アプリケーション、経過時間。通話の切断と、着信中の通話への SIP 応答コード (下記「通話状況からの操作」) |
 | エンドポイント | デバイス状態、通話数、端末が登録した連絡先 (遅延・User-Agent) |
 | 発信 | エンドポイント・機能・発信先・ファイルを選んで発信 (下記「画面からの発信」) |
+| ファイル管理 | 別タブ「ファイル管理」で、`mp3` と `tmp` のファイルの一覧・アップロード・削除 (下記「ファイル管理」) |
 
 - **待受は `127.0.0.1` のみ**です。別マシンから見る場合は SSH ポートフォワードを使います:
   `ssh -L 8181:localhost:8181 <ホスト>` → ブラウザで `http://localhost:8181/`
@@ -118,11 +119,42 @@ WebSocket で状態を push するため、画面は自動更新されます。
 - ファイルの置き場は環境変数 `MEDIA_MP3_DIR` / `MEDIA_FAX_DIR` で変更できます
   (既定は `/opt/asterisk/workspace/mp3/NCS` と `/opt/asterisk/workspace/tmp`)。
 
-**セキュリティ上の注意:** 発信・切断・応答コードの返信は認証なしで `http://localhost:8181/` から実行できます。待受は 127.0.0.1 のみですが、
+**セキュリティ上の注意:** 発信・切断・応答コードの返信・ファイルのアップロードと削除は認証なしで `http://localhost:8181/` から実行できます。待受は 127.0.0.1 のみですが、
 `network=host` のため **このホストにログインできる利用者は誰でも発信・切断できます** (実回線の通話料金が発生)。
 共有のホストでは SSH ポートフォワードを使う利用者を限定するか、AMI の `write` から `originate` と `call` を外してください。
-Host / Origin の検証、JSON 以外の拒否、本文サイズ上限、同時発信数の上限 (発信 3 件・通話操作 5 件)、
+Host / Origin の検証、JSON (アップロードは octet-stream) 以外の拒否、本文サイズ上限、同時発信数の上限 (発信 3 件・通話操作 5 件)、
 エンドポイント・ファイルの実在確認、入力文字の制限を行っています。
+
+### ファイル管理 (アップロード・削除)
+画面上部の **「ファイル管理」タブ**で、発信で使うファイルを管理します。`mp3` と `tmp` の 2 つの置き場ごとに、一覧 (名前・サイズ・更新日時)・アップロード・削除ができます。
+
+| 置き場 | 実体 (既定) | アップロードできる形式 | 一覧・削除の対象 |
+|---|---|---|---|
+| mp3 | `workspace/mp3/NCS` (`MEDIA_MP3_DIR`) | MP3 (`.mp3`) のみ。上限 200 MiB | `*.mp3` |
+| tmp | `workspace/tmp` (`MEDIA_FAX_DIR`) | PDF (`.pdf`) / TIFF (`.tiff` `.tif`)。上限 50 MiB | `*.pdf` `*.tiff` `*.tif` (受信した FAX の PDF を含む) |
+
+- **PDF は TIFF (G4) へ変換して保存**します。画質は変換時に選びます (`workspace/orgpdf/pdf2tiff_*.sh` と同じ ghostscript の引数)。
+  元の PDF は保存しません。TIFF は変換せずそのまま保存します (`.tif` は `.tiff` に統一)。
+
+  | 画質 | 解像度 (dpi) |
+  |---|---|
+  | normal | 204x98 |
+  | fine (既定) | 204x196 |
+  | superfine | 204x392 |
+
+  用紙サイズは指定せず `-dPDFFitPage` に任せます (`pdf2tiff_*.sh` と同じ)。変換は 1 件ずつ、最大 120 秒です。
+- **保存名**は拡張子を除いて画面で変更できます。ダイヤルプランが拡張子を付けて参照するため、使える文字は `A-Z a-z 0-9 . _ -` だけです
+  (日本語や空白を含む名前は、`_` に置き換えた名前が初期値になります)。同名のファイルがある場合は上書きせず、エラーにします。
+- **中身も検査**します。拡張子が合っていても、先頭バイトが MP3 / PDF / TIFF でなければ拒否します。
+  なお TIFF は形式 (TIFF であること) だけを見ます。FAX として送れる内容 (G3 / G4 の 1 ビット画像など) かは検査しません。
+- **削除は複数選択**できます (表のチェックボックス、見出しのチェックで全選択)。実行前に確認が表示され、一度に 100 件までです。
+  一部が失敗しても残りは削除し、失敗した名前と理由を表示します。一覧に出ているファイルだけが対象で、シンボリックリンクは削除しません。
+- 一覧に出るのは、上の拡張子で、名前が `A-Z a-z 0-9 . _ -` だけの通常ファイルです (「発信」の選択肢と同じ規則)。
+  それ以外のファイル (日本語名など) は画面から見えず、削除もできません。
+- アップロード・削除は `make logs` に `dashboard: upload ...` / `dashboard: delete ...` として記録されます。
+- **コンテナからの書き込みが必要です。** `mp3/` はかつて読み取り専用でしたが、書き込み可 (`:Z,U`) にしました。
+  Quadlet とイメージ (ghostscript) の更新のため、`make build && make install` を実行してください。
+  `U` により `workspace/mp3` もホスト上の所有者が変わります。ホストから直接触るときは `podman unshare` を使います (`tmp/` と同じ)。
 
 ### 通話状況からの操作 (切断・SIP 応答コード)
 「通話状況」の各通話に **切断** ボタンがあります (通話を構成する全チャネルを切断。実行前に確認)。
@@ -178,7 +210,7 @@ pnpm build                                 # dist/ にサーバとブラウザ�
 - `data/` 配下は Quadlet の `:U` により subuid 所有になります。参照・削除は `podman unshare` を使います。
   例: `podman unshare cat data/etc/pjsip.conf` → `podman exec asterisk asterisk -rx 'pjsip show transports'`
 - ダイヤルプランは `/opt/asterisk/workspace/{mp3,tmp}` を参照します。Quadlet がホストの `workspace/{mp3,tmp}` を
-  同じパスでマウントします。
+  同じパスで (書き込み可で) マウントします。
 - 起動ログに `Unable to load config file 'cdr.conf'` などの ERROR が多数出ます。サンプル設定を投入しないため、
   未配置の設定ファイルが組み込みの既定値で動作しているだけで、動作には影響しません。
   気になる場合は、該当ファイルを `conf/` に追加してください。

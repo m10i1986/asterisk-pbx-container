@@ -27,6 +27,7 @@ RUN apk add --no-cache \
         asterisk-sounds-en \
         asterisk-sounds-moh \
         asterisk-srtp \
+        ghostscript \
         mpg123 \
         tiff-tools \
         tzdata \
