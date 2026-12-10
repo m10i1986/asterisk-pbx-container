@@ -1,2 +1,2 @@
-pjsip_account_*.conf
-extensions_account_*.conf
+pjsip_*.conf
+extensions_*.conf
