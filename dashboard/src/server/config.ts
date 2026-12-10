@@ -52,7 +52,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         amiUser: env.AMI_USER ?? "dashboard",
         amiSecret,
         // ダイヤルプランが参照するパスと一致させる (conf/extensions.conf)
-        mp3Dir: env.MEDIA_MP3_DIR ?? "/opt/asterisk/workspace/mp3/NCS",
+        mp3Dir: env.MEDIA_MP3_DIR ?? "/opt/asterisk/workspace/mp3",
         faxDir: env.MEDIA_FAX_DIR ?? "/opt/asterisk/workspace/tmp",
         allowedHosts: [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`],
     };

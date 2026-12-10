@@ -104,7 +104,7 @@ WebSocket で状態を push するため、画面は自動更新されます。
 
 | 機能 | ダイヤルプラン | 選ぶファイル |
 |---|---|---|
-| MP3 再生 | `func_mp3_ncs` (`ARG1` に MP3 名) | `workspace/mp3/NCS/*.mp3` |
+| MP3 再生 | `func_mp3_ncs` (`ARG1` に MP3 名) | `workspace/mp3/*.mp3` |
 | FAX 送信 | `func_send_fax` (`TIFF_FILENAME` に TIFF 名、発信者番号はエンドポイント名) | `workspace/tmp/*.tiff` |
 | 外部通話 (DTMF 送出) | `func_external_call` | なし |
 
@@ -117,7 +117,7 @@ WebSocket で状態を push するため、画面は自動更新されます。
   (コンテキスト・変数) の両方に追加します。ブラウザはコンテキスト名を送れず、サーバが機能 ID から決めます。
 - 受付けた発信は `make logs` に `dashboard: originate ...` として記録されます。
 - ファイルの置き場は環境変数 `MEDIA_MP3_DIR` / `MEDIA_FAX_DIR` で変更できます
-  (既定は `/opt/asterisk/workspace/mp3/NCS` と `/opt/asterisk/workspace/tmp`)。
+  (既定は `/opt/asterisk/workspace/mp3` と `/opt/asterisk/workspace/tmp`)。
 
 **セキュリティ上の注意:** 発信・切断・応答コードの返信・ファイルのアップロードと削除は認証なしで `http://localhost:8181/` から実行できます。待受は 127.0.0.1 のみですが、
 `network=host` のため **このホストにログインできる利用者は誰でも発信・切断できます** (実回線の通話料金が発生)。
@@ -130,7 +130,7 @@ Host / Origin の検証、JSON (アップロードは octet-stream) 以外の拒
 
 | 置き場 | 実体 (既定) | アップロードできる形式 | 一覧・削除の対象 |
 |---|---|---|---|
-| mp3 | `workspace/mp3/NCS` (`MEDIA_MP3_DIR`) | MP3 (`.mp3`) のみ。上限 200 MiB | `*.mp3` |
+| mp3 | `workspace/mp3` (`MEDIA_MP3_DIR`) | MP3 (`.mp3`) のみ。上限 200 MiB | `*.mp3` |
 | tmp | `workspace/tmp` (`MEDIA_FAX_DIR`) | PDF (`.pdf`) / TIFF (`.tiff` `.tif`)。上限 50 MiB | `*.pdf` `*.tiff` `*.tif` (受信した FAX の PDF を含む) |
 
 - **PDF は TIFF (G4) へ変換して保存**します。画質は変換時に選びます (`workspace/orgpdf/pdf2tiff_*.sh` と同じ ghostscript の引数)。
