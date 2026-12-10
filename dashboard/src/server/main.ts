@@ -4,6 +4,7 @@ import { AmiClient } from "./ami-client.ts";
 import { CallController } from "./call-control.ts";
 import { Collector } from "./collector.ts";
 import { loadConfig } from "./config.ts";
+import { FileManager } from "./file-manager.ts";
 import { DashboardServer, loadStaticEntries } from "./http-server.ts";
 import { Originator } from "./originate.ts";
 
@@ -24,6 +25,7 @@ async function main(): Promise<void> {
         faxDir: config.faxDir,
     });
     const controller = new CallController(ami, () => collector.getState().calls);
+    const files = new FileManager({ mp3Dir: config.mp3Dir, tmpDir: config.faxDir });
     // dist/server/main.js から見た dist/web
     const webRoot = path.join(import.meta.dirname, "..", "web");
     const server = new DashboardServer(
@@ -31,6 +33,7 @@ async function main(): Promise<void> {
         collector,
         originator,
         controller,
+        files,
         webRoot,
         await loadStaticEntries(webRoot),
     );

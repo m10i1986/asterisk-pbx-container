@@ -13,8 +13,12 @@ import type { AmiClient } from "./ami-client.ts";
 import { type CallControlAmi, CallController } from "./call-control.ts";
 import { Collector } from "./collector.ts";
 import type { Config } from "./config.ts";
+import { FileManager, type PdfConverter } from "./file-manager.ts";
 import { DashboardServer, loadStaticEntries } from "./http-server.ts";
 import { type OriginateAmi, Originator } from "./originate.ts";
+
+const TIFF_BYTES = Buffer.concat([Buffer.from([0x49, 0x49, 0x2a, 0x00]), Buffer.alloc(16)]);
+const MP3_BYTES = Buffer.concat([Buffer.from("ID3"), Buffer.alloc(16)]);
 
 let server: DashboardServer;
 let port = 0;
@@ -31,7 +35,7 @@ type SimpleResponse = { status: number; headers: http.IncomingHttpHeaders; body:
 function request(
     pathName: string,
     headers: Record<string, string> = {},
-    options: { method?: string; body?: string } = {},
+    options: { method?: string; body?: string | Buffer } = {},
 ): Promise<SimpleResponse> {
     return new Promise((resolve, reject) => {
         const req = http.request(
@@ -142,7 +146,19 @@ before(async () => {
         () => undefined,
         500,
     );
-    server = new DashboardServer(config, collector, originator, controller, webRoot, await loadStaticEntries(webRoot));
+    const convertPdf: PdfConverter = async (_input, output) => {
+        await writeFile(output, TIFF_BYTES);
+    };
+    const files = new FileManager({ mp3Dir, tmpDir: faxDir }, convertPdf, () => undefined);
+    server = new DashboardServer(
+        config,
+        collector,
+        originator,
+        controller,
+        files,
+        webRoot,
+        await loadStaticEntries(webRoot),
+    );
     await server.listen();
     port = (server.address() as AddressInfo).port;
     config.allowedHosts.push(`127.0.0.1:${port}`);
@@ -310,4 +326,99 @@ test("API は許可したメソッドだけ受け付ける", async () => {
     assert.equal((await request("/api/originate")).status, 405);
     assert.equal((await request("/api/media", {}, { method: "POST" })).status, 405);
     assert.equal((await request("/api/unknown")).status, 404);
+});
+
+function postUpload(search: string, body: Buffer, headers: Record<string, string> = {}): Promise<SimpleResponse> {
+    return request(
+        `/api/files/upload?${search}`,
+        { Origin: `http://127.0.0.1:${port}`, "Content-Type": "application/octet-stream", ...headers },
+        { method: "POST", body },
+    );
+}
+
+test("GET /api/files は mp3 / tmp の一覧 (拡張子付き・サイズ・更新日時) を返す", async () => {
+    const response = await request("/api/files");
+    assert.equal(response.status, 200);
+    const listing = JSON.parse(response.body) as Record<string, Array<{ name: string; sizeBytes: number }>>;
+    assert.deepEqual(
+        listing.mp3?.map((file) => file.name),
+        ["shine.mp3"],
+    );
+    assert.deepEqual(
+        listing.tmp?.map((file) => file.name),
+        ["fax_tx.tiff"],
+    );
+    assert.equal((await request("/api/files", {}, { method: "POST" })).status, 405);
+});
+
+test("POST /api/files/upload: MP3 と、画質つきの PDF (TIFF へ変換) を保存し、/api/media に反映される", async () => {
+    const mp3 = await postUpload("kind=mp3&name=uploaded.mp3", MP3_BYTES);
+    assert.equal(mp3.status, 200);
+    assert.equal(JSON.parse(mp3.body).savedName, "uploaded.mp3");
+
+    const pdf = await postUpload("kind=tmp&name=report.pdf&quality=superfine", Buffer.from("%PDF-1.4\n"));
+    assert.equal(pdf.status, 200);
+    assert.equal(JSON.parse(pdf.body).savedName, "report.tiff");
+
+    const media = JSON.parse((await request("/api/media")).body) as { mp3: string[]; tiff: string[] };
+    assert.ok(media.mp3.includes("uploaded"));
+    assert.ok(media.tiff.includes("report"));
+
+    // 同名は 409
+    assert.equal((await postUpload("kind=mp3&name=uploaded.mp3", MP3_BYTES)).status, 409);
+});
+
+test("POST /api/files/upload: Origin・Content-Type・Host・形式の不備は拒否する", async () => {
+    const search = "kind=mp3&name=rejected.mp3";
+    assert.equal((await postUpload(search, MP3_BYTES, { Origin: "http://evil.example" })).status, 403);
+    const noOrigin = await request(
+        `/api/files/upload?${search}`,
+        { "Content-Type": "application/octet-stream" },
+        { method: "POST", body: MP3_BYTES },
+    );
+    assert.equal(noOrigin.status, 403);
+    assert.equal((await postUpload(search, MP3_BYTES, { "Content-Type": "text/plain" })).status, 415);
+    assert.equal((await postUpload(search, MP3_BYTES, { "Content-Type": "multipart/form-data" })).status, 415);
+    assert.equal((await postUpload(search, MP3_BYTES, { Host: "evil.example" })).status, 403);
+    assert.equal((await request(`/api/files/upload?${search}`)).status, 405);
+    assert.equal((await postUpload("kind=mp3&name=rejected.wav", MP3_BYTES)).status, 400);
+    assert.equal((await postUpload("kind=mp3&name=..%2Fevil.mp3", MP3_BYTES)).status, 400);
+    assert.equal((await postUpload("kind=mp3&name=rejected.mp3", Buffer.from("not an mp3"))).status, 400);
+    const media = JSON.parse((await request("/api/media")).body) as { mp3: string[] };
+    assert.equal(media.mp3.includes("rejected"), false);
+});
+
+test("POST /api/files/delete: 複数のファイルを削除し、不備のある依頼は拒否する", async () => {
+    const response = await postJson("/api/files/delete", {
+        kind: "mp3",
+        names: ["uploaded.mp3", "nothing.mp3"],
+    });
+    assert.equal(response.status, 200);
+    const body = JSON.parse(response.body) as { ok: boolean; deleted: string[]; failed: Array<{ name: string }> };
+    assert.equal(body.ok, false);
+    assert.deepEqual(body.deleted, ["uploaded.mp3"]);
+    assert.deepEqual(
+        body.failed.map((failure) => failure.name),
+        ["nothing.mp3"],
+    );
+
+    assert.equal((await postJson("/api/files/delete", { kind: "tmp", names: ["report.tiff"] })).status, 200);
+    assert.equal((await postJson("/api/files/delete", { kind: "tmp", names: [] })).status, 400);
+    assert.equal(
+        (await postJson("/api/files/delete", { kind: "tmp", names: ["a.pdf"] }, { Origin: "http://evil.example" }))
+            .status,
+        403,
+    );
+    assert.equal(
+        (await postJson("/api/files/delete", { kind: "tmp", names: ["a.pdf"] }, { "Content-Type": "text/plain" }))
+            .status,
+        415,
+    );
+    // 100 件分の名前を入れられる大きさ (既定の 4096 バイトより大きい本文) は受け付ける
+    const manyNames = Array.from({ length: 100 }, (_, index) => `${"n".repeat(100)}${index}.pdf`);
+    assert.equal((await postJson("/api/files/delete", { kind: "tmp", names: manyNames })).status, 200);
+    // 上限を超える本文は 413
+    assert.equal((await postJson("/api/files/delete", JSON.stringify({ pad: "x".repeat(40_000) }))).status, 413);
+    // 既存の発信 API の本文上限は変わらない
+    assert.equal((await postOriginate(JSON.stringify({ pad: "x".repeat(10_000) }))).status, 413);
 });

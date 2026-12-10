@@ -5,12 +5,14 @@ import type { Duplex } from "node:stream";
 
 import { WebSocket, WebSocketServer } from "ws";
 
+import type { UploadResponseBody } from "../shared/file-manager.ts";
 import type { ServerMessage } from "../shared/types.ts";
 
 import { ApiError } from "./api-error.ts";
 import type { CallController } from "./call-control.ts";
 import type { Collector } from "./collector.ts";
 import type { Config } from "./config.ts";
+import type { FileManager } from "./file-manager.ts";
 import type { Originator } from "./originate.ts";
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -55,7 +57,7 @@ export async function loadStaticEntries(webRoot: string): Promise<Map<string, St
  *
  * @throws {ApiError} 413: 上限超過 / 400: JSON として解釈できない
  */
-function readJsonBody(request: http.IncomingMessage): Promise<unknown> {
+function readJsonBody(request: http.IncomingMessage, maxBytes: number): Promise<unknown> {
     return new Promise((resolve, reject) => {
         const chunks: Buffer[] = [];
         let size = 0;
@@ -65,7 +67,7 @@ function readJsonBody(request: http.IncomingMessage): Promise<unknown> {
             if (isTooLarge) {
                 return;
             }
-            if (size > MAX_BODY_BYTES) {
+            if (size > maxBytes) {
                 // 接続は切らず (413 を返せるように)、残りは読み捨てる
                 isTooLarge = true;
                 chunks.length = 0;
@@ -97,6 +99,10 @@ const SECURITY_HEADERS: Record<string, string> = {
 
 // API のリクエスト本文の上限
 const MAX_BODY_BYTES = 4096;
+// 複数ファイルの削除 (100 件 × 約 140 文字) を入れるための上限
+const MAX_DELETE_BODY_BYTES = 32 * 1024;
+// アップロード (最大 200 MiB) を低速な回線でも受け取れるよう、リクエスト全体の待ち時間を延ばす
+const REQUEST_TIMEOUT_MS = 600_000;
 const MAX_CLIENTS = 20;
 // 画面更新の最小間隔
 const BROADCAST_INTERVAL_MS = 500;
@@ -118,12 +124,14 @@ export class DashboardServer {
         private readonly collector: Collector,
         private readonly originator: Originator,
         private readonly controller: CallController,
+        private readonly files: FileManager,
         private readonly webRoot: string,
         private readonly staticEntries: Map<string, StaticEntry>,
     ) {
         this.server = http.createServer((request, response) => {
             void this.handleRequest(request, response);
         });
+        this.server.requestTimeout = REQUEST_TIMEOUT_MS;
         this.server.on("upgrade", (request, socket, head) => this.handleUpgrade(request, socket, head));
         collector.on("change", () => this.scheduleBroadcast());
     }
@@ -180,7 +188,7 @@ export class DashboardServer {
 
         const url = new URL(request.url ?? "/", "http://localhost");
         if (url.pathname.startsWith("/api/")) {
-            await this.handleApi(request, response, url.pathname, headers);
+            await this.handleApi(request, response, url, headers);
             return;
         }
         if (request.method !== "GET" && request.method !== "HEAD") {
@@ -211,9 +219,10 @@ export class DashboardServer {
     private async handleApi(
         request: http.IncomingMessage,
         response: http.ServerResponse,
-        pathName: string,
+        url: URL,
         headers: Record<string, string>,
     ): Promise<void> {
+        const pathName = url.pathname;
         const sendJson = (status: number, body: unknown, extra: Record<string, string> = {}): void => {
             response
                 .writeHead(status, {
@@ -245,6 +254,22 @@ export class DashboardServer {
                 sendJson(200, await this.controller.hangup(await this.readPostJson(request)));
                 return;
             }
+            if (pathName === "/api/files") {
+                if (request.method !== "GET") {
+                    sendJson(405, { ok: false, message: "Method Not Allowed" }, { Allow: "GET" });
+                    return;
+                }
+                sendJson(200, await this.files.list());
+                return;
+            }
+            if (pathName === "/api/files/upload") {
+                sendJson(200, await this.handleUpload(request, url));
+                return;
+            }
+            if (pathName === "/api/files/delete") {
+                sendJson(200, await this.files.delete(await this.readPostJson(request, MAX_DELETE_BODY_BYTES)));
+                return;
+            }
             sendJson(404, { ok: false, message: "Not Found" });
         } catch (error: unknown) {
             if (error instanceof ApiError) {
@@ -262,11 +287,11 @@ export class DashboardServer {
     }
 
     /**
-     * 状態を変える API (POST) の共通の検査をして、本文の JSON を返す
+     * 状態を変える API (POST) の共通の検査
      *
-     * @throws {ApiError} 405: POST 以外 / 403: Origin 不一致 / 415: JSON 以外 / 413・400: 本文の不備
+     * @throws {ApiError} 405: POST 以外 / 403: Origin 不一致 / 415: 想定外の Content-Type
      */
-    private async readPostJson(request: http.IncomingMessage): Promise<unknown> {
+    private assertPostRequest(request: http.IncomingMessage, contentType: RegExp, expected: string): void {
         if (request.method !== "POST") {
             throw new ApiError("Method Not Allowed", 405);
         }
@@ -276,11 +301,43 @@ export class DashboardServer {
         if (origin == null || !this.isSameOrigin(origin)) {
             throw new ApiError("Forbidden", 403);
         }
-        // text/plain などの「単純リクエスト」を拒否し、JSON だけを受け付ける
-        if (!/^application\/json(?:;|$)/i.test(request.headers["content-type"] ?? "")) {
-            throw new ApiError("Content-Type は application/json にしてください", 415);
+        // text/plain などの「単純リクエスト」を拒否し、想定した形式だけを受け付ける
+        if (!contentType.test(request.headers["content-type"] ?? "")) {
+            throw new ApiError(`Content-Type は ${expected} にしてください`, 415);
         }
-        return readJsonBody(request);
+    }
+
+    /**
+     * JSON を受け取る API (POST) の共通の検査をして、本文の JSON を返す
+     *
+     * @throws {ApiError} 405・403・415: assertPostRequest と同じ / 413・400: 本文の不備
+     */
+    private async readPostJson(request: http.IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<unknown> {
+        this.assertPostRequest(request, /^application\/json(?:;|$)/i, "application/json");
+        return readJsonBody(request, maxBytes);
+    }
+
+    /**
+     * ファイルのアップロード (POST)。本文は生のバイト列 (application/octet-stream) で、条件はクエリで受け取る
+     * 保存せずに拒否した本文は、応答を返せるよう読み捨てる
+     */
+    private async handleUpload(request: http.IncomingMessage, url: URL): Promise<UploadResponseBody> {
+        try {
+            this.assertPostRequest(request, /^application\/octet-stream(?:;|$)/i, "application/octet-stream");
+            const length = request.headers["content-length"];
+            return await this.files.upload(
+                {
+                    kind: url.searchParams.get("kind"),
+                    name: url.searchParams.get("name"),
+                    quality: url.searchParams.get("quality"),
+                },
+                length != null && /^\d+$/.test(length) ? Number(length) : undefined,
+                request,
+            );
+        } catch (error: unknown) {
+            request.resume();
+            throw error;
+        }
     }
 
     private handleUpgrade(request: http.IncomingMessage, socket: Duplex, head: Buffer): void {
