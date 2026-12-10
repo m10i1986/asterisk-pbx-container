@@ -1,13 +1,16 @@
 import { TriangleAlert } from "lucide-react";
+import { useState } from "react";
 
 import { CallsPanel } from "@/components/calls-panel";
 import { EndpointsPanel } from "@/components/endpoints-panel";
+import { FilesPanel } from "@/components/files-panel";
 import { OriginatePanel } from "@/components/originate-panel";
 import { RegistrationsPanel } from "@/components/registrations-panel";
 import { ConnectionBadge } from "@/components/status-badge";
 import { SummaryTiles } from "@/components/summary-tiles";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDashboard } from "@/hooks/use-dashboard";
 import { useNow } from "@/hooks/use-now";
 
@@ -15,6 +18,9 @@ export function App() {
     const { state, receivedAtMs, isSocketOpen } = useDashboard();
     const now = useNow();
     const elapsedSec = receivedAtMs === 0 ? 0 : (now - receivedAtMs) / 1000;
+    const [tab, setTab] = useState("dashboard");
+    // ファイル管理で追加・削除するたびに増やし、発信パネルのファイル一覧を取り直させる
+    const [filesRevision, setFilesRevision] = useState(0);
 
     const notices: string[] = [];
     if (!isSocketOpen) {
@@ -47,17 +53,40 @@ export function App() {
                         <AlertDescription>{notices.join(" / ")}</AlertDescription>
                     </Alert>
                 )}
-                {state == null ? (
-                    <p className="text-muted-foreground">サーバからの初回データを待っています…</p>
-                ) : (
-                    <>
-                        <SummaryTiles state={state} elapsedSec={elapsedSec} />
-                        <RegistrationsPanel registrations={state.registrations} elapsedSec={elapsedSec} />
-                        <CallsPanel calls={state.calls} elapsedSec={elapsedSec} isAmiConnected={state.isAmiConnected} />
-                        <OriginatePanel endpoints={state.endpoints} isAmiConnected={state.isAmiConnected} />
-                        <EndpointsPanel endpoints={state.endpoints} contacts={state.contacts} />
-                    </>
-                )}
+                {/* 発信中の状態などを失わないよう、非表示のタブも破棄せず保持する */}
+                <Tabs value={tab} onValueChange={setTab}>
+                    <TabsList>
+                        <TabsTrigger value="dashboard">ダッシュボード</TabsTrigger>
+                        <TabsTrigger value="files">ファイル管理</TabsTrigger>
+                    </TabsList>
+                    <TabsContent value="dashboard" forceMount>
+                        {state == null ? (
+                            <p className="text-muted-foreground">サーバからの初回データを待っています…</p>
+                        ) : (
+                            <>
+                                <SummaryTiles state={state} elapsedSec={elapsedSec} />
+                                <RegistrationsPanel registrations={state.registrations} elapsedSec={elapsedSec} />
+                                <CallsPanel
+                                    calls={state.calls}
+                                    elapsedSec={elapsedSec}
+                                    isAmiConnected={state.isAmiConnected}
+                                />
+                                <OriginatePanel
+                                    endpoints={state.endpoints}
+                                    isAmiConnected={state.isAmiConnected}
+                                    filesRevision={filesRevision}
+                                />
+                                <EndpointsPanel endpoints={state.endpoints} contacts={state.contacts} />
+                            </>
+                        )}
+                    </TabsContent>
+                    <TabsContent value="files" forceMount>
+                        <FilesPanel
+                            isActive={tab === "files"}
+                            onChanged={() => setFilesRevision((revision) => revision + 1)}
+                        />
+                    </TabsContent>
+                </Tabs>
             </main>
         </div>
     );

@@ -22,7 +22,14 @@ type Phase = "editing" | "confirming" | "sending";
 
 const EMPTY_MEDIA: MediaFiles = { mp3: [], tiff: [] };
 
-export function OriginatePanel({ endpoints, isAmiConnected }: { endpoints: Endpoint[]; isAmiConnected: boolean }) {
+type Props = {
+    endpoints: Endpoint[];
+    isAmiConnected: boolean;
+    // ファイル管理でファイルが増減するたびに変わる値 (選択肢を取り直す合図)
+    filesRevision: number;
+};
+
+export function OriginatePanel({ endpoints, isAmiConnected, filesRevision }: Props) {
     const ids = { endpoint: useId(), function: useId(), destination: useId(), media: useId() };
     const [endpoint, setEndpoint] = useState("");
     const [functionId, setFunctionId] = useState<CallFunctionId>("mp3");
@@ -33,8 +40,8 @@ export function OriginatePanel({ endpoints, isAmiConnected }: { endpoints: Endpo
     const [phase, setPhase] = useState<Phase>("editing");
     const [result, setResult] = useState<OriginateResponseBody>();
 
-    // 機能を切り替えるたびにファイル一覧を取り直す (FAX の TIFF は随時増減するため)
-    // biome-ignore lint/correctness/useExhaustiveDependencies: functionId は再取得の合図として使う
+    // 機能を切り替えるたび、またはファイル管理で増減したときにファイル一覧を取り直す (FAX の TIFF は随時増減するため)
+    // biome-ignore lint/correctness/useExhaustiveDependencies: functionId・filesRevision は再取得の合図として使う
     useEffect(() => {
         let isCancelled = false;
         fetchMediaFiles().then(
@@ -53,7 +60,7 @@ export function OriginatePanel({ endpoints, isAmiConnected }: { endpoints: Endpo
         return () => {
             isCancelled = true;
         };
-    }, [functionId]);
+    }, [functionId, filesRevision]);
 
     const definition = findCallFunction(functionId);
     const mediaKind = definition?.media ?? "none";
