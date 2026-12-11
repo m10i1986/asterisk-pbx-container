@@ -86,8 +86,18 @@ WebSocket で状態を push するため、画面は自動更新されます。
 | 発信 | エンドポイント・機能・発信先・ファイルを選んで発信 (下記「画面からの発信」) |
 | ファイル管理 | 別タブ「ファイル管理」で、`mp3` と `tmp` のファイルの一覧・アップロード・削除 (下記「ファイル管理」) |
 
-- **待受は `127.0.0.1` のみ**です。別マシンから見る場合は SSH ポートフォワードを使います:
+- **待受は既定で `127.0.0.1` のみ**です。別マシンから見る場合は SSH ポートフォワードを使います:
   `ssh -L 8181:localhost:8181 <ホスト>` → ブラウザで `http://localhost:8181/`
+- 待受アドレスは `DASHBOARD_BIND` (IPv4 またはホスト名。IPv6 は不可) で追加できます。カンマ区切りで複数指定でき、
+  **`127.0.0.1` は常に待ち受けます** (ホスト上の `http://localhost:8181/` は使えたままです)。指定したアドレスは Host の許可にも加わります。
+  `make install DASHBOARD_BIND=192.168.1.10` → `http://192.168.1.10:8181/` と `http://localhost:8181/`
+  - `0.0.0.0` (全インターフェース) や、NAT・DNS 名 (別名) 経由でアクセスする場合は、ブラウザに入力する Host を
+    `DASHBOARD_ALLOWED_HOSTS` (カンマ区切り、ポートは付けない) で明示します。
+    `make install DASHBOARD_BIND=0.0.0.0 DASHBOARD_ALLOWED_HOSTS=pbx.example.com,192.168.1.10`
+  - `0.0.0.0` を含めると、それ単独で待ち受けます (他のアドレスと併用するとポートが衝突するため)。
+  - 不正な値 (ポートやスキーム付き、IPv6 など) は、起動時のエラーとして `make logs` に出力されます。
+  - `network=host` のため、ホストのファイアウォールで `DASHBOARD_PORT` を開ける必要があります (例: `firewall-cmd --add-port=8181/tcp`)。
+    **通信は HTTP のため暗号化されず、認証もありません。** 信頼できるネットワークに限定してください (下記「セキュリティ上の注意」)。
 - ポートは `DASHBOARD_PORT` で変更します (既定 8181)。`network=host` のため、ホスト側で空いているポートを指定してください。
   `make install DASHBOARD_PORT=8282`
 - 状態の取得と発信は Asterisk の **AMI** で行います (ARI/HTTP は使いません)。`entrypoint.sh` が `manager.conf` を
@@ -95,7 +105,7 @@ WebSocket で状態を push するため、画面は自動更新されます。
   発信 (`originate`)・通話の操作 (`call`: Redirect / Setvar。切断の Hangup / PJSIPHangup は `system`) だけです。`command` / `config` は許可しません。`conf/` に `manager.conf` を置く必要はありません。
 - ダッシュボードが異常終了しても Asterisk は止まらず、5 秒後に自動再起動します (`make logs` に `dashboard:` で出力)。
 - ブラウザには AMI の生データを渡さず、表示項目だけを転送します (AMI の応答にはパスワードが含まれるため)。
-  Host / Origin を検証し、`localhost` 以外の Host や他サイトからの WebSocket 接続は拒否します。
+  Host / Origin を検証し、許可していない Host (既定は `localhost` / `127.0.0.1` のみ) や他サイトからの WebSocket 接続は拒否します。
 - 通話履歴 (終了した通話) は保持しません。現在の状態のみ表示します。
 
 ### 画面からの発信
@@ -119,7 +129,8 @@ WebSocket で状態を push するため、画面は自動更新されます。
 - ファイルの置き場は環境変数 `MEDIA_MP3_DIR` / `MEDIA_FAX_DIR` で変更できます
   (既定は `/opt/asterisk/workspace/mp3` と `/opt/asterisk/workspace/tmp`)。
 
-**セキュリティ上の注意:** 発信・切断・応答コードの返信・ファイルのアップロードと削除は認証なしで `http://localhost:8181/` から実行できます。待受は 127.0.0.1 のみですが、
+**セキュリティ上の注意:** 発信・切断・応答コードの返信・ファイルのアップロードと削除は認証なしで `http://localhost:8181/` から実行できます。待受は既定で 127.0.0.1 のみですが
+(`DASHBOARD_BIND` で変更すると、そのネットワークの誰でも操作できます)、
 `network=host` のため **このホストにログインできる利用者は誰でも発信・切断できます** (実回線の通話料金が発生)。
 共有のホストでは SSH ポートフォワードを使う利用者を限定するか、AMI の `write` から `originate` と `call` を外してください。
 Host / Origin の検証、JSON (アップロードは octet-stream) 以外の拒否、本文サイズ上限、同時発信数の上限 (発信 3 件・通話操作 5 件)、

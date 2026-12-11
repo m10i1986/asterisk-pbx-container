@@ -59,8 +59,10 @@ VOLUME ["/etc/asterisk", "/var/lib/asterisk", "/var/spool/asterisk", "/var/log/a
 
 # SIP(UDP/TCP) 5060, SIP-TLS 5061, RTP 10000-20000/udp
 # NAT 越えと RTP の広いポート範囲のため、通常は --network host で起動する
-# ダッシュボード (HTTP/WebSocket) は 127.0.0.1:${DASHBOARD_PORT:-8181} のみで待ち受ける (EXPOSE 対象外)
-ENV DASHBOARD_PORT=8181
+# ダッシュボード (HTTP/WebSocket) は既定で 127.0.0.1:${DASHBOARD_PORT:-8181} のみで待ち受ける (EXPOSE 対象外)
+# 他のアドレスで待ち受けるときは DASHBOARD_BIND / DASHBOARD_ALLOWED_HOSTS を指定する
+ENV DASHBOARD_PORT=8181 \
+    DASHBOARD_BIND=127.0.0.1
 EXPOSE 5060/udp 5060/tcp 5061/tcp 10000-20000/udp
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

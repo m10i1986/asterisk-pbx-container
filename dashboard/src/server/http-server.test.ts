@@ -35,12 +35,12 @@ type SimpleResponse = { status: number; headers: http.IncomingHttpHeaders; body:
 function request(
     pathName: string,
     headers: Record<string, string> = {},
-    options: { method?: string; body?: string | Buffer } = {},
+    options: { method?: string; body?: string | Buffer; connectTo?: string } = {},
 ): Promise<SimpleResponse> {
     return new Promise((resolve, reject) => {
         const req = http.request(
             {
-                host: "127.0.0.1",
+                host: options.connectTo ?? "127.0.0.1",
                 port,
                 path: pathName,
                 method: options.method ?? "GET",
@@ -76,7 +76,7 @@ before(async () => {
     await writeFile(path.join(webRoot, "index.html"), "<!doctype html><title>t</title>");
     // 起動ごとに空きポートを得るため、いったん 0 で待ち受けて実ポートを取得する
     const config: Config = {
-        bind: "127.0.0.1",
+        bind: ["127.0.0.1", "127.0.0.2"],
         port: 0,
         amiHost: "127.0.0.1",
         amiPort: 5038,
@@ -172,6 +172,14 @@ test("許可した Host では index.html を返す", async () => {
     const response = await request("/");
     assert.equal(response.status, 200);
     assert.match(String(response.headers["content-security-policy"] ?? ""), /default-src 'none'/);
+});
+
+test("複数の待受アドレスのどちらからでも同じポートで応答する", async () => {
+    const response = await request("/", { Host: `127.0.0.2:${port}` }, { connectTo: "127.0.0.2" });
+    // 127.0.0.2 は許可 Host に無いため 403 だが、接続自体は成立している
+    assert.equal(response.status, 403);
+    const allowed = await request("/", {}, { connectTo: "127.0.0.2" });
+    assert.equal(allowed.status, 200);
 });
 
 test("想定外の Host は 403 (DNS rebinding 対策)", async () => {

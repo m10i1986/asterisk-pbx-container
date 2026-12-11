@@ -1,5 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import http from "node:http";
+import net from "node:net";
 import path from "node:path";
 import type { Duplex } from "node:stream";
 
@@ -110,11 +111,23 @@ const HEARTBEAT_INTERVAL_MS = 30_000;
 
 type LiveSocket = WebSocket & { isAlive?: boolean };
 
+function listenOn(server: net.Server, port: number, host: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(port, host, () => {
+            server.off("error", reject);
+            resolve();
+        });
+    });
+}
+
 /**
  * 静的ファイル配信と WebSocket (/ws) を提供するサーバ
  */
 export class DashboardServer {
     private readonly server: http.Server;
+    // 2 つ目以降の待受アドレス。接続を server へ渡す (http.Server は 1 アドレスしか待ち受けられないため)
+    private readonly extraListeners: net.Server[] = [];
     private readonly wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
     private broadcastTimer?: NodeJS.Timeout;
     private heartbeatTimer?: NodeJS.Timeout;
@@ -136,15 +149,25 @@ export class DashboardServer {
         collector.on("change", () => this.scheduleBroadcast());
     }
 
-    listen(): Promise<void> {
-        return new Promise((resolve, reject) => {
-            this.server.once("error", reject);
-            this.server.listen(this.config.port, this.config.bind, () => {
-                this.server.off("error", reject);
-                resolve();
-            });
-            this.heartbeatTimer = setInterval(() => this.heartbeat(), HEARTBEAT_INTERVAL_MS);
-        });
+    async listen(): Promise<void> {
+        const [first, ...others] = this.config.bind;
+        if (first == null) {
+            throw new Error("no bind address");
+        }
+        await listenOn(this.server, this.config.port, first);
+        // port=0 (テスト) でも、全アドレスで同じポートを使う
+        const port = (this.server.address() as net.AddressInfo).port;
+        try {
+            for (const host of others) {
+                const listener = net.createServer((socket) => this.server.emit("connection", socket));
+                this.extraListeners.push(listener);
+                await listenOn(listener, port, host);
+            }
+        } catch (error: unknown) {
+            await this.close();
+            throw error;
+        }
+        this.heartbeatTimer = setInterval(() => this.heartbeat(), HEARTBEAT_INTERVAL_MS);
     }
 
     address(): ReturnType<http.Server["address"]> {
@@ -156,6 +179,9 @@ export class DashboardServer {
         clearInterval(this.heartbeatTimer);
         for (const client of this.wss.clients) {
             client.terminate();
+        }
+        for (const listener of this.extraListeners) {
+            listener.close();
         }
         return new Promise((resolve) => this.server.close(() => resolve()));
     }

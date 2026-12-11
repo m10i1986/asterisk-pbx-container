@@ -12,8 +12,12 @@ SHELL := /bin/bash
 NAME     ?= asterisk
 ALPINE   ?= 3.25
 TZ       ?= Asia/Tokyo
-# ダッシュボードの待受ポート (127.0.0.1 のみ。network=host のためホスト側で空いているポートを指定)
+# ダッシュボードの待受ポート (network=host のためホスト側で空いているポートを指定)
 DASHBOARD_PORT ?= 8181
+# ダッシュボードの待受アドレス (IPv4 またはホスト名、カンマ区切りで複数可。127.0.0.1 は常に待ち受ける。0.0.0.0 で全インターフェース)
+DASHBOARD_BIND ?= 127.0.0.1
+# 上記に加えて Host ヘッダで許可する IPv4 / ホスト名 (カンマ区切り、ポートは付けない)。0.0.0.0 や NAT・DNS 名で公開するときに指定
+DASHBOARD_ALLOWED_HOSTS ?=
 # 空なら実行環境のアーキテクチャでビルド。例: PLATFORM=linux/amd64 (要 qemu-user-static)
 PLATFORM ?=
 
@@ -68,6 +72,7 @@ install: storage ## Quadlet 配置 → systemctl --user で有効化・起動
 	sed -e 's|@NAME@|$(NAME)|g' -e 's|@TAG@|$(TAG)|g' \
 	    -e 's|@PROJECT_DIR@|$(PROJECT_DIR)|g' -e 's|@DATA_DIR@|$(DATA_DIR)|g' \
 	    -e 's|@WORKSPACE_DIR@|$(WORKSPACE_DIR)|g' -e 's|@TZ@|$(TZ)|g' -e 's|@DASHBOARD_PORT@|$(DASHBOARD_PORT)|g' \
+	    -e 's|@DASHBOARD_BIND@|$(DASHBOARD_BIND)|g' -e 's|@DASHBOARD_ALLOWED_HOSTS@|$(DASHBOARD_ALLOWED_HOSTS)|g' \
 	    -e 's|@STORAGE_CONF@|$(STORAGE_CONF)|g' \
 	    asterisk.container.in > $(QUADLET_DIR)/$(NAME).container
 	systemctl --user daemon-reload

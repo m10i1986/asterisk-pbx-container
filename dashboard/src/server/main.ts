@@ -39,7 +39,7 @@ async function main(): Promise<void> {
     );
 
     await server.listen();
-    console.log(`dashboard: listening on http://${config.bind}:${config.port}/`);
+    console.log(`dashboard: listening on ${config.bind.map((host) => `http://${host}:${config.port}/`).join(", ")}`);
     collector.start();
     ami.start();
 

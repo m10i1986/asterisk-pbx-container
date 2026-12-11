@@ -13,8 +13,10 @@ Pull=never
 # SIP/RTP の広いポート範囲と NAT 越えのため host ネットワーク
 Network=host
 Environment=TZ=@TZ@
-# ダッシュボードの待受ポート (127.0.0.1 のみ)
+# ダッシュボードの待受ポート・待受アドレス・追加で許可する Host (既定は 127.0.0.1 のみ)
 Environment=DASHBOARD_PORT=@DASHBOARD_PORT@
+Environment=DASHBOARD_BIND=@DASHBOARD_BIND@
+Environment=DASHBOARD_ALLOWED_HOSTS=@DASHBOARD_ALLOWED_HOSTS@
 Volume=@DATA_DIR@/etc:/etc/asterisk:Z,U
 Volume=@DATA_DIR@/lib:/var/lib/asterisk:Z,U
 Volume=@DATA_DIR@/spool:/var/spool/asterisk:Z,U
